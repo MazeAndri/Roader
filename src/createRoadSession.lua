@@ -97,6 +97,19 @@ export type SelectionState = {
 	CurbMaterial: Enum.Material,
 	CurbWidth: number,
 	CurbStripeLength: number,
+	-- Trotoar Marker & Nat Beton
+	SidewalkMarkStyle: string,
+	SidewalkMarkColor: Color3,
+	SidewalkMarkMaterial: Enum.Material,
+	SidewalkMarkLines: number,
+	SidewalkMarkWidth: number,
+	SidewalkMarkLength: number,
+	SidewalkMarkGap: number,
+	SidewalkMarkAlign: string,
+	SidewalkMarkOffset: number,
+	SidewalkJoints: boolean,
+	SidewalkJointSpacing: number,
+	LastSidewalkWidth: number,
 	MaxAngle: number,
 	LaneCount: number,
 	LaneWidth: number,
@@ -182,9 +195,9 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so RoadHelper works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "2.3.1"
+local ROADER_GEN_VERSION = "2.4"
 
--- Memastikan ProceduralModel memakai generator Roader v2.3 (3 zona marka independen Center/Side/Edge, Kanstin/Curb belang 2 warna, serta Road/Sidewalk Color & Material).
+-- Memastikan ProceduralModel memakai generator Roader v2.4 (3 zona marka Center/Side/Edge, Kanstin/Curb belang 2 warna, Trotoar Marker + Nat Beton, serta Road/Sidewalk Color & Material).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
 	local templateName = GENERATOR_MODULE_NAMES[kind]
 	local templateGen = Templates:FindFirstChild(templateName)
@@ -1814,6 +1827,19 @@ local function createRoadSession(plugin: Plugin)
 			CurbMaterial = readMat("CurbMaterial", Enum.Material.Concrete),
 			CurbWidth = (m:GetAttribute("CurbWidth") :: number?) or 0.9,
 			CurbStripeLength = (m:GetAttribute("CurbStripeLength") :: number?) or 4,
+			-- Trotoar Marker & Nat Beton
+			SidewalkMarkStyle = (m:GetAttribute("SidewalkMarkStyle") :: string?) or "Off",
+			SidewalkMarkColor = readCol("SidewalkMarkColor", Color3.fromRGB(234, 185, 38)),
+			SidewalkMarkMaterial = readMat("SidewalkMarkMaterial", Enum.Material.DiamondPlate),
+			SidewalkMarkLines = (m:GetAttribute("SidewalkMarkLines") :: number?) or 1,
+			SidewalkMarkWidth = (m:GetAttribute("SidewalkMarkWidth") :: number?) or 1.0,
+			SidewalkMarkLength = (m:GetAttribute("SidewalkMarkLength") :: number?) or 6,
+			SidewalkMarkGap = (m:GetAttribute("SidewalkMarkGap") :: number?) or 4,
+			SidewalkMarkAlign = (m:GetAttribute("SidewalkMarkAlign") :: string?) or "Center",
+			SidewalkMarkOffset = (m:GetAttribute("SidewalkMarkOffset") :: number?) or 0,
+			SidewalkJoints = m:GetAttribute("SidewalkJoints") == true,
+			SidewalkJointSpacing = (m:GetAttribute("SidewalkJointSpacing") :: number?) or 8,
+			LastSidewalkWidth = (m:GetAttribute("LastSidewalkWidth") :: number?) or 6,
 			MaxAngle = (m:GetAttribute("MaxAngle") :: number?) or 10,
 			-- For intersections, the lane layout of the selected end's road
 			LaneCount = (m:GetAttribute("LaneCount" .. laneAxisSuffix) :: number?) or 1,
@@ -1926,6 +1952,14 @@ local function createRoadSession(plugin: Plugin)
 			else
 				local attrName = if name == "SidewalkWidth" then "SidewalkWidth" else name .. axis
 				local oldWZ, oldWX = roadWidths()
+				if name == "SidewalkWidth" then
+					local prevSW = (model:GetAttribute("SidewalkWidth") :: number?) or 0
+					if value > 0 then
+						model:SetAttribute("LastSidewalkWidth", value)
+					elseif prevSW > 0 then
+						model:SetAttribute("LastSidewalkWidth", prevSW)
+					end
+				end
 				model:SetAttribute(attrName, value)
 				local newWZ, newWX = roadWidths()
 				local size = (model :: any).Size :: Vector3
@@ -1947,6 +1981,14 @@ local function createRoadSession(plugin: Plugin)
 		local newWidth = layout.LaneCount * layout.LaneWidth + 2 * layout.SidewalkWidth
 		beginRecording("Resize Road")
 		ensureRoaderGenerator(model, selected.Segment.Kind)
+		if name == "SidewalkWidth" then
+			local prevSW = (model:GetAttribute("SidewalkWidth") :: number?) or 0
+			if value > 0 then
+				model:SetAttribute("LastSidewalkWidth", value)
+			elseif prevSW > 0 then
+				model:SetAttribute("LastSidewalkWidth", prevSW)
+			end
+		end
 		model:SetAttribute(name, value)
 		local solution = RoadMath.solveWidthChange(selected.Segment, newWidth);
 		(model :: any).Size = solution.Size

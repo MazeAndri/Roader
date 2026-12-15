@@ -334,7 +334,7 @@ local function ParametersPanel(props: {
 	})
 end
 
--- Kartu konfigurasi warna & material badan jalan + permukaan trotoar
+-- Kartu konfigurasi warna & material badan jalan
 local function RoadSurfacePanel(props: {
 	SelectionState: createRoadSession.SelectionState,
 	SetSegmentAttribute: (name: string, value: any) -> (),
@@ -345,7 +345,6 @@ local function RoadSurfacePanel(props: {
 		return nil :: any
 	end
 	local s = state :: any
-	local hasSidewalk = state.SidewalkWidth > 0
 
 	return e(SubPanel, {
 		Title = "Road Surface",
@@ -379,38 +378,6 @@ local function RoadSurfacePanel(props: {
 				end,
 			}),
 		}),
-		SideDivider = if hasSidewalk then e(SubtleDivider, { LayoutOrder = 3 }) else nil,
-		SideColor = if hasSidewalk
-			then e(HelpGui.WithHelpIcon, {
-				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "Color of the raised side path / sidewalk surface.",
-				}),
-				LayoutOrder = 4,
-				Subject = e(ColorInput, {
-					Label = "Side Path Color",
-					Value = s.SidewalkColor,
-					Swatches = SURFACE_SWATCHES,
-					ValueChanged = function(c: Color3)
-						props.SetSegmentAttribute("SidewalkColor", c)
-					end,
-				}),
-			})
-			else nil,
-		SideMaterial = if hasSidewalk
-			then e(HelpGui.WithHelpIcon, {
-				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "Surface material of the raised side path / sidewalk.",
-				}),
-				LayoutOrder = 5,
-				Subject = e(MaterialInput, {
-					Label = "Side Path Mat",
-					Value = s.SidewalkMaterial,
-					ValueChanged = function(mat: Enum.Material)
-						props.SetSegmentAttribute("SidewalkMaterial", mat)
-					end,
-				}),
-			})
-			else nil,
 	})
 end
 
@@ -671,6 +638,8 @@ local function LaneMarkingsPanel(props: {
 end
 
 local SIDE_MODES = { "Both", "Left", "Right" }
+local SIDEWALK_TABS = { "General", "Curb", "Marker" }
+local SIDEWALK_ALIGNS = { "Inner", "Center", "Outer" }
 local CURB_STYLES = { "Off", "Solid", "Striped" }
 local GUARDRAIL_MODES = { "None", "Left", "Right", "Both" }
 local PROP_MODES = {
@@ -690,17 +659,6 @@ local function SizingPanel(props: {
 		return nil :: any
 	end
 	local isIntersection = (state :: any).SegmentKind == "Intersection"
-	local sideChips: { [string]: any } = {}
-	for idx, mode in SIDE_MODES do
-		sideChips[mode] = e(ChipForToggle, {
-			Text = mode,
-			IsCurrent = (state :: any).SidewalkSide == mode,
-			LayoutOrder = idx,
-			OnClick = function()
-				props.SetSegmentAttribute("SidewalkSide", mode)
-			end,
-		})
-	end
 
 	return e(SubPanel, {
 		Title = "Sizing",
@@ -709,7 +667,7 @@ local function SizingPanel(props: {
 	}, {
 		LaneCountInput = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Number of traffic lanes on this road (1 = single-lane, 2 = two-way, 4+ = multi-lane). Endpoints stay in place.",
+				HelpRichText = "Number of traffic lanes on this road (1 = single-lane, 2 = two-way, 3+ = multi-lane). Endpoints stay in place.",
 			}),
 			LayoutOrder = 1,
 			Subject = e(NumberInput, {
@@ -756,56 +714,12 @@ local function SizingPanel(props: {
 				end,
 			}),
 		}),
-		SidewalkWidthInput = e(HelpGui.WithHelpIcon, {
-			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Width of the raised side path / sidewalk on each side, in studs. Zero removes side paths.",
-			}),
-			LayoutOrder = 4,
-			Subject = e(NumberInput, {
-				Label = "Side Path Width",
-				Unit = "st",
-				Value = state.SidewalkWidth,
-				ValueEntered = function(value: number): number?
-					local width = math.max(value, 0)
-					props.SetSizing("SidewalkWidth", width)
-					return width
-				end,
-			}),
-		}),
-		SidewalkHeightInput = e(HelpGui.WithHelpIcon, {
-			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Raised curb height of the side path above the road surface.",
-			}),
-			LayoutOrder = 5,
-			Subject = e(NumberInput, {
-				Label = "Side Path Height",
-				Unit = "st",
-				Value = (state :: any).SidewalkHeight,
-				ValueEntered = function(value: number): number?
-					local h = math.clamp(value, 0, 8)
-					props.SetSegmentAttribute("SidewalkHeight", h)
-					return h
-				end,
-			}),
-		}),
-		SidewalkSideLabel = if (not isIntersection and state.SidewalkWidth > 0)
-			then e(FieldSubLabel, { Text = "Side Path Sides", LayoutOrder = 6 })
-			else nil,
-		SidewalkSideChips = if (not isIntersection and state.SidewalkWidth > 0)
-			then e(HelpGui.WithHelpIcon, {
-				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "Choose which sides have raised side paths: Both, Left only, or Right only.",
-				}),
-				LayoutOrder = 7,
-				Subject = e(SegmentedTrack, { Children = sideChips }),
-			})
-			else nil,
 		CornerRadiusInput = if isIntersection
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "The corner curve radius of the intersection.",
 				}),
-				LayoutOrder = 8,
+				LayoutOrder = 4,
 				Subject = e(NumberInput, {
 					Label = "Corner Radius",
 					Unit = "st",
@@ -823,7 +737,7 @@ local function SizingPanel(props: {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "Width of the zebra crosswalks in front of the stop lines. Zero removes them.",
 				}),
-				LayoutOrder = 9,
+				LayoutOrder = 5,
 				Subject = e(NumberInput, {
 					Label = "Crosswalk Width",
 					Unit = "st",
@@ -839,21 +753,49 @@ local function SizingPanel(props: {
 	})
 end
 
--- Kartu Kanstin / Curb Trotoar (muncul saat Side Path Width > 0)
-local function SidewalkCurbPanel(props: {
+-- Kartu terpadu Trotoar (Sidewalk): Toggle ON/OFF + 3 sub-tab General / Curb (Kanstin) / Marker (Trotoar Marker)
+local function SidewalkPanel(props: {
 	SelectionState: createRoadSession.SelectionState,
+	SetSizing: (name: string, value: number) -> (),
 	SetSegmentAttribute: (name: string, value: any) -> (),
 	LayoutOrder: number?,
 })
+	local activeTab, setActiveTab = React.useState("General")
 	local state = props.SelectionState
-	if state.Kind == "none" or state.SidewalkWidth <= 0 then
+	if state.Kind == "none" then
 		return nil :: any
 	end
 	local s = state :: any
-	local curbStyle = (s.CurbStyle :: string?) or "Off"
-	local active = curbStyle ~= "Off"
-	local striped = curbStyle == "Striped"
+	local isIntersection = s.SegmentKind == "Intersection"
+	local enabled = state.SidewalkWidth > 0
 
+	local tabChips: { [string]: any } = {}
+	for idx, tab in SIDEWALK_TABS do
+		tabChips[tab] = e(ChipForToggle, {
+			Text = tab,
+			IsCurrent = activeTab == tab,
+			LayoutOrder = idx,
+			OnClick = function()
+				setActiveTab(tab)
+			end,
+		})
+	end
+
+	local sideChips: { [string]: any } = {}
+	for idx, mode in SIDE_MODES do
+		sideChips[mode] = e(ChipForToggle, {
+			Text = mode,
+			IsCurrent = s.SidewalkSide == mode,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.SetSegmentAttribute("SidewalkSide", mode)
+			end,
+		})
+	end
+
+	local curbStyle = (s.CurbStyle :: string?) or "Off"
+	local curbActive = curbStyle ~= "Off"
+	local curbStriped = curbStyle == "Striped"
 	local curbChips: { [string]: any } = {}
 	for idx, mode in CURB_STYLES do
 		curbChips[mode] = e(ChipForToggle, {
@@ -866,86 +808,324 @@ local function SidewalkCurbPanel(props: {
 		})
 	end
 
+	local markStyle = (s.SidewalkMarkStyle :: string?) or "Off"
+	local markActive = markStyle ~= "Off"
+	local markDashed = markStyle == "Dashed"
+	local markStyleChips: { [string]: any } = {}
+	for idx, mode in ZONE_STYLES do
+		markStyleChips[mode] = e(ChipForToggle, {
+			Text = mode,
+			IsCurrent = markStyle == mode,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.SetSegmentAttribute("SidewalkMarkStyle", mode)
+			end,
+		})
+	end
+
+	local markAlign = (s.SidewalkMarkAlign :: string?) or "Center"
+	local alignChips: { [string]: any } = {}
+	for idx, al in SIDEWALK_ALIGNS do
+		alignChips[al] = e(ChipForToggle, {
+			Text = al,
+			IsCurrent = markAlign == al,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.SetSegmentAttribute("SidewalkMarkAlign", al)
+			end,
+		})
+	end
+
+	local showGeneral = enabled and activeTab == "General"
+	local showCurb = enabled and activeTab == "Curb"
+	local showMarker = enabled and activeTab == "Marker"
+
 	return e(SubPanel, {
-		Title = "Side Path Curb",
+		Title = "Sidewalk",
 		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
-		StyleLabel = e(FieldSubLabel, { Text = "Curb / Kanstin Style", LayoutOrder = 1 }),
-		StyleRow = e(HelpGui.WithHelpIcon, {
+		EnableToggle = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "\u{2022} <b>Off</b>: plain sidewalk edge."
-					.. "\n\u{2022} <b>Solid</b>: single-color curb border along the sidewalk."
-					.. "\n\u{2022} <b>Striped</b>: alternating 2-color curb blocks (e.g. Black & White or Yellow & Black).",
+				HelpRichText = "Toggle raised sidewalks (trotoar) on or off. Remembers your previous width automatically.",
 			}),
-			LayoutOrder = 2,
-			Subject = e(SegmentedTrack, { Children = curbChips }),
+			LayoutOrder = 1,
+			Subject = e(Checkbox, {
+				Label = "Enable Sidewalk",
+				Checked = enabled,
+				Changed = function(checked: boolean)
+					if checked then
+						local restoreW = math.max((s.LastSidewalkWidth :: number?) or 6, 1)
+						props.SetSizing("SidewalkWidth", restoreW)
+					else
+						props.SetSizing("SidewalkWidth", 0)
+					end
+				end,
+			}),
 		}),
-		CurbWidth = if active
-			then e(HelpGui.WithHelpIcon, {
-				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "Width of the painted curb border along the inner edge of the side path.",
-				}),
-				LayoutOrder = 3,
-				Subject = e(NumberInput, {
-					Label = "Curb Width",
-					Unit = "st",
-					Value = (s.CurbWidth :: number?) or 0.9,
-					ValueEntered = function(value: number): number?
-						local w = math.clamp(value, 0.2, 4)
-						props.SetSegmentAttribute("CurbWidth", w)
-						return w
-					end,
-				}),
+		TabsRow = if enabled
+			then e(SegmentedTrack, { Children = tabChips, LayoutOrder = 2 })
+			else nil,
+
+		-- TAB 1: GENERAL (Ukuran, Sisi, Warna/Material, Nat Beton)
+		SidesLabel = if showGeneral and not isIntersection
+			then e(FieldSubLabel, { Text = "Sides", LayoutOrder = 3 })
+			else nil,
+		SidesRow = if showGeneral and not isIntersection
+			then e(SegmentedTrack, { Children = sideChips, LayoutOrder = 4 })
+			else nil,
+		WidthInput = if showGeneral
+			then e(NumberInput, {
+				Label = "Width",
+				Unit = "st",
+				Value = state.SidewalkWidth,
+				LayoutOrder = 5,
+				ValueEntered = function(value: number): number?
+					local w = math.max(value, 0)
+					props.SetSizing("SidewalkWidth", w)
+					return w
+				end,
 			})
 			else nil,
-		StripeLen = if striped
-			then e(HelpGui.WithHelpIcon, {
-				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "Length of each alternating curb block in studs.",
-				}),
-				LayoutOrder = 4,
-				Subject = e(NumberInput, {
-					Label = "Block Length",
-					Unit = "st",
-					Value = (s.CurbStripeLength :: number?) or 4,
-					ValueEntered = function(value: number): number?
-						local len = math.clamp(value, 1, 40)
-						props.SetSegmentAttribute("CurbStripeLength", len)
-						return len
-					end,
-				}),
+		HeightInput = if showGeneral
+			then e(NumberInput, {
+				Label = "Height",
+				Unit = "st",
+				Value = s.SidewalkHeight,
+				LayoutOrder = 6,
+				ValueEntered = function(value: number): number?
+					local h = math.clamp(value, 0, 8)
+					props.SetSegmentAttribute("SidewalkHeight", h)
+					return h
+				end,
 			})
 			else nil,
-		Color1 = if active
+		WalkColor = if showGeneral
 			then e(ColorInput, {
-				Label = if striped then "Color 1" else "Curb Color",
+				Label = "Color",
+				Value = s.SidewalkColor,
+				Swatches = SURFACE_SWATCHES,
+				LayoutOrder = 7,
+				ValueChanged = function(c: Color3)
+					props.SetSegmentAttribute("SidewalkColor", c)
+				end,
+			})
+			else nil,
+		WalkMat = if showGeneral
+			then e(MaterialInput, {
+				Label = "Material",
+				Value = s.SidewalkMaterial,
+				LayoutOrder = 8,
+				ValueChanged = function(mat: Enum.Material)
+					props.SetSegmentAttribute("SidewalkMaterial", mat)
+				end,
+			})
+			else nil,
+		JointsDivider = if showGeneral then e(SubtleDivider, { LayoutOrder = 9 }) else nil,
+		JointsToggle = if showGeneral
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Adds subtle transverse concrete seam lines (nat beton) dividing the sidewalk into realistic tiles.",
+				}),
+				LayoutOrder = 10,
+				Subject = e(Checkbox, {
+					Label = "Tile Joints",
+					Checked = s.SidewalkJoints == true,
+					Changed = function(checked: boolean)
+						props.SetSegmentAttribute("SidewalkJoints", checked)
+					end,
+				}),
+			})
+			else nil,
+		JointsSpacing = if showGeneral and s.SidewalkJoints == true
+			then e(NumberInput, {
+				Label = "Joint Spacing",
+				Unit = "st",
+				Value = (s.SidewalkJointSpacing :: number?) or 8,
+				LayoutOrder = 11,
+				ValueEntered = function(value: number): number?
+					local sp = math.clamp(value, 2, 40)
+					props.SetSegmentAttribute("SidewalkJointSpacing", sp)
+					return sp
+				end,
+			})
+			else nil,
+
+		-- TAB 2: CURB / KANSTIN (Solid / Belang 2 Warna)
+		CurbLabel = if showCurb
+			then e(FieldSubLabel, { Text = "Curb / Kanstin Style", LayoutOrder = 12 })
+			else nil,
+		CurbStyleRow = if showCurb
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "\u{2022} <b>Off</b>: plain sidewalk edge."
+						.. "\n\u{2022} <b>Solid</b>: single-color curb border."
+						.. "\n\u{2022} <b>Striped</b>: alternating 2-color curb blocks (Black & White / Yellow & Black).",
+				}),
+				LayoutOrder = 13,
+				Subject = e(SegmentedTrack, { Children = curbChips }),
+			})
+			else nil,
+		CurbWidth = if showCurb and curbActive
+			then e(NumberInput, {
+				Label = "Curb Width",
+				Unit = "st",
+				Value = (s.CurbWidth :: number?) or 0.9,
+				LayoutOrder = 14,
+				ValueEntered = function(value: number): number?
+					local w = math.clamp(value, 0.2, 4)
+					props.SetSegmentAttribute("CurbWidth", w)
+					return w
+				end,
+			})
+			else nil,
+		CurbBlockLen = if showCurb and curbStriped
+			then e(NumberInput, {
+				Label = "Block Length",
+				Unit = "st",
+				Value = (s.CurbStripeLength :: number?) or 4,
+				LayoutOrder = 15,
+				ValueEntered = function(value: number): number?
+					local len = math.clamp(value, 1, 40)
+					props.SetSegmentAttribute("CurbStripeLength", len)
+					return len
+				end,
+			})
+			else nil,
+		CurbCol1 = if showCurb and curbActive
+			then e(ColorInput, {
+				Label = if curbStriped then "Color 1" else "Curb Color",
 				Value = s.CurbColor1,
 				Swatches = MARKING_SWATCHES,
-				LayoutOrder = 5,
+				LayoutOrder = 16,
 				ValueChanged = function(c: Color3)
 					props.SetSegmentAttribute("CurbColor1", c)
 				end,
 			})
 			else nil,
-		Color2 = if striped
+		CurbCol2 = if showCurb and curbStriped
 			then e(ColorInput, {
 				Label = "Color 2",
 				Value = s.CurbColor2,
 				Swatches = MARKING_SWATCHES,
-				LayoutOrder = 6,
+				LayoutOrder = 17,
 				ValueChanged = function(c: Color3)
 					props.SetSegmentAttribute("CurbColor2", c)
 				end,
 			})
 			else nil,
-		CurbMat = if active
+		CurbMat = if showCurb and curbActive
 			then e(MaterialInput, {
-				Label = "Curb Material",
+				Label = "Material",
 				Value = s.CurbMaterial,
-				LayoutOrder = 7,
+				LayoutOrder = 18,
 				ValueChanged = function(mat: Enum.Material)
 					props.SetSegmentAttribute("CurbMaterial", mat)
+				end,
+			})
+			else nil,
+
+		-- TAB 3: TROTOAR MARKER (Guiding Block / Bike Lane / Neon Accent)
+		MarkStyleLabel = if showMarker
+			then e(FieldSubLabel, { Text = "Sidewalk Marker Style", LayoutOrder = 19 })
+			else nil,
+		MarkStyleRow = if showMarker
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Add markings on top of the sidewalk — e.g. yellow tactile guiding blocks (DiamondPlate), bike lane stripes, or glowing 2030 Neon edge strips.",
+				}),
+				LayoutOrder = 20,
+				Subject = e(SegmentedTrack, { Children = markStyleChips }),
+			})
+			else nil,
+		MarkAlignLabel = if showMarker and markActive
+			then e(FieldSubLabel, { Text = "Position (Inner / Center / Outer)", LayoutOrder = 21 })
+			else nil,
+		MarkAlignRow = if showMarker and markActive
+			then e(SegmentedTrack, { Children = alignChips, LayoutOrder = 22 })
+			else nil,
+		MarkOffset = if showMarker and markActive
+			then e(NumberInput, {
+				Label = "Offset",
+				Unit = "st",
+				Value = (s.SidewalkMarkOffset :: number?) or 0,
+				LayoutOrder = 23,
+				ValueEntered = function(value: number): number?
+					local off = math.clamp(value, -10, 10)
+					props.SetSegmentAttribute("SidewalkMarkOffset", off)
+					return off
+				end,
+			})
+			else nil,
+		MarkLines = if showMarker and markActive
+			then e(NumberInput, {
+				Label = "Lines",
+				Value = (s.SidewalkMarkLines :: number?) or 1,
+				LayoutOrder = 24,
+				ValueEntered = function(value: number): number?
+					local cnt = math.clamp(math.round(value), 1, 5)
+					props.SetSegmentAttribute("SidewalkMarkLines", cnt)
+					return cnt
+				end,
+			})
+			else nil,
+		MarkWidth = if showMarker and markActive
+			then e(NumberInput, {
+				Label = "Line Width",
+				Unit = "st",
+				Value = (s.SidewalkMarkWidth :: number?) or 1.0,
+				LayoutOrder = 25,
+				ValueEntered = function(value: number): number?
+					local w = math.clamp(value, 0.1, 4)
+					props.SetSegmentAttribute("SidewalkMarkWidth", w)
+					return w
+				end,
+			})
+			else nil,
+		MarkLen = if showMarker and markDashed
+			then e(NumberInput, {
+				Label = "Dash Length",
+				Unit = "st",
+				Value = (s.SidewalkMarkLength :: number?) or 6,
+				LayoutOrder = 26,
+				ValueEntered = function(value: number): number?
+					local len = math.clamp(value, 0.5, 120)
+					props.SetSegmentAttribute("SidewalkMarkLength", len)
+					return len
+				end,
+			})
+			else nil,
+		MarkGap = if showMarker and markDashed
+			then e(NumberInput, {
+				Label = "Dash Gap",
+				Unit = "st",
+				Value = (s.SidewalkMarkGap :: number?) or 4,
+				LayoutOrder = 27,
+				ValueEntered = function(value: number): number?
+					local g = math.clamp(value, 0.5, 240)
+					props.SetSegmentAttribute("SidewalkMarkGap", g)
+					return g
+				end,
+			})
+			else nil,
+		MarkColor = if showMarker and markActive
+			then e(ColorInput, {
+				Label = "Color",
+				Value = s.SidewalkMarkColor,
+				Swatches = MARKING_SWATCHES,
+				LayoutOrder = 28,
+				ValueChanged = function(c: Color3)
+					props.SetSegmentAttribute("SidewalkMarkColor", c)
+				end,
+			})
+			else nil,
+		MarkMat = if showMarker and markActive
+			then e(MaterialInput, {
+				Label = "Material",
+				Value = s.SidewalkMarkMaterial,
+				LayoutOrder = 29,
+				ValueChanged = function(mat: Enum.Material)
+					props.SetSegmentAttribute("SidewalkMarkMaterial", mat)
 				end,
 			})
 			else nil,
@@ -1399,8 +1579,9 @@ local function RoadHelperGui(props: {
 			SetSegmentAttribute = props.SetSegmentAttribute,
 			LayoutOrder = nextOrder(),
 		}),
-		SidewalkCurbPanel = e(SidewalkCurbPanel, {
+		SidewalkPanel = e(SidewalkPanel, {
 			SelectionState = props.SelectionState,
+			SetSizing = props.SetSizing,
 			SetSegmentAttribute = props.SetSegmentAttribute,
 			LayoutOrder = nextOrder(),
 		}),

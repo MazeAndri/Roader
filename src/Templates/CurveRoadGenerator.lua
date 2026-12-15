@@ -72,6 +72,19 @@ local defaultAttributes = {
 	CurbMaterial = Enum.Material.Concrete,
 	CurbWidth = 0.9,
 	CurbStripeLength = 4,
+	-- Konfigurasi Trotoar Marker (Guiding Block / Bike Line / Neon Accent) & Nat Beton
+	SidewalkMarkStyle = "Off",
+	SidewalkMarkColor = Color3.fromRGB(234, 185, 38),
+	SidewalkMarkMaterial = Enum.Material.DiamondPlate,
+	SidewalkMarkLines = 1,
+	SidewalkMarkWidth = 1.0,
+	SidewalkMarkLength = 6,
+	SidewalkMarkGap = 4,
+	SidewalkMarkAlign = "Center",
+	SidewalkMarkOffset = 0,
+	SidewalkJoints = false,
+	SidewalkJointSpacing = 8,
+	LastSidewalkWidth = 6,
 	RoadMaterial = Enum.Material.Concrete,
 	SidewalkMaterial = Enum.Material.Concrete,
 	CenterlineColor = Color3.fromRGB(244, 205, 47),
@@ -246,6 +259,16 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local curbMaterial = resolveMaterial(attributes.CurbMaterial, SIDEWALK_MATERIAL)
 		local curbWidth = math.clamp(if type(attributes.CurbWidth) == "number" then attributes.CurbWidth else 0.9, 0.2, 4)
 		local curbStripeLength = math.clamp(if type(attributes.CurbStripeLength) == "number" then attributes.CurbStripeLength else 4, 1, 40)
+
+		-- Trotoar Marker & Nat Beton (Tile Joints)
+		local swMarkCfg = readZoneConfig("Sidewalk", "Off", Color3.fromRGB(234, 185, 38), 1)
+		swMarkCfg.lines = math.clamp(swMarkCfg.lines, 1, 5)
+		swMarkCfg.material = resolveMaterial(attributes.SidewalkMarkMaterial, Enum.Material.DiamondPlate)
+		swMarkCfg.width = math.clamp(if type(attributes.SidewalkMarkWidth) == "number" then attributes.SidewalkMarkWidth else 1.0, 0.1, 4)
+		local swMarkAlign = if type(attributes.SidewalkMarkAlign) == "string" then attributes.SidewalkMarkAlign else "Center"
+		local swMarkOffset = math.clamp(if type(attributes.SidewalkMarkOffset) == "number" then attributes.SidewalkMarkOffset else 0, -10, 10)
+		local swJointsEnabled = attributes.SidewalkJoints == true
+		local swJointSpacing = math.clamp(if type(attributes.SidewalkJointSpacing) == "number" then attributes.SidewalkJointSpacing else 8, 2, 40)
 
 		local roadMaterial = resolveMaterial(attributes.RoadMaterial, ROAD_MATERIAL)
 		local sidewalkMaterial = resolveMaterial(attributes.SidewalkMaterial, SIDEWALK_MATERIAL)
@@ -732,6 +755,175 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 								"",
 								sideTotalThick
 							)
+						end
+					end
+				end
+			end
+
+			-- Nat Beton Melintang (Tile Joints) di atas permukaan trotoar (y = hSideTop + 0.02, di bawah SidewalkMarking)
+			local totalRoadArc = centerlineArcLength[totalNumSegments + 1] or 0
+			if swJointsEnabled and totalRoadArc > swJointSpacing then
+				local walkInner = roadHalfWidth + effCurbW
+				local walkOuter = halfWidth
+				if walkOuter - walkInner > 0.2 then
+					local jointColor = sidewalkColor:Lerp(Color3.fromRGB(22, 24, 28), 0.42)
+					local segCursor = 1
+					local emittedJoints = 0
+					local kMax = math.floor((totalRoadArc - 0.5) / swJointSpacing)
+					for k = 1, kMax do
+						local sTarget = k * swJointSpacing
+						while segCursor < totalNumSegments and centerlineArcLength[segCursor + 1] < sTarget do
+							segCursor += 1
+						end
+						local s0 = centerlineArcLength[segCursor]
+						local s1 = centerlineArcLength[segCursor + 1]
+						local ds = s1 - s0
+						if ds > 1e-4 then
+							local u = math.clamp((sTarget - s0) / ds, 0, 1)
+							local cf = sliceCFrames[segCursor]:Lerp(sliceCFrames[segCursor + 1], u)
+							for _, sgn in { -1, 1 } do
+								local drawSide = (sgn < 0 and hasLeftSide) or (sgn > 0 and hasRightSide)
+								if drawSide then
+									local pIn = cf * Vector3.new(sgn * walkInner, hSideTop + 0.02, 0)
+									local pOut = cf * Vector3.new(sgn * walkOuter, hSideTop + 0.02, 0)
+									local spanLen = (pOut - pIn).Magnitude
+									if spanLen > 0.1 then
+										local jp = createPart(
+											"SidewalkJoint",
+											jointColor,
+											Enum.Material.SmoothPlastic,
+											Vector3.new(spanLen, 0.03, 0.14),
+											CFrame.lookAt((pIn + pOut) * 0.5, pOut, cf.UpVector) * CFrame.Angles(0, -math.pi / 2, 0)
+										)
+										jp.CanCollide = false
+										jp.Parent = targetContainer
+									end
+								end
+							end
+							emittedJoints += 1
+							if emittedJoints >= 300 then
+								break
+							end
+							if emittedJoints % 25 == 0 then
+								parameters:Pause()
+							end
+						end
+					end
+				end
+			end
+
+			-- Trotoar Marker (Guiding Block / Bike Lane / Neon Accent) di atas permukaan trotoar (y = hSideTop + 0.04)
+			if swMarkCfg.style ~= "Off" then
+				local walkInner = roadHalfWidth + effCurbW
+				local walkOuter = halfWidth
+				local walkSpan = walkOuter - walkInner
+				if walkSpan > 0.25 then
+					local n = swMarkCfg.lines
+					local mw = math.min(swMarkCfg.width, walkSpan * 0.8)
+					local pitch = mw + math.max(mw * 0.75, 0.3)
+					local bundleHalf = ((n - 1) * pitch + mw) * 0.5
+					local baseDist: number
+					if swMarkAlign == "Inner" then
+						baseDist = walkInner + bundleHalf + 0.35 + swMarkOffset
+					elseif swMarkAlign == "Outer" then
+						baseDist = walkOuter - bundleHalf - 0.35 - swMarkOffset
+					else
+						baseDist = (walkInner + walkOuter) * 0.5 + swMarkOffset
+					end
+					local minDist = walkInner + bundleHalf
+					local maxDist = math.max(minDist, walkOuter - bundleHalf)
+					baseDist = math.clamp(baseDist, minDist, maxDist)
+
+					local isDottedSW = swMarkCfg.style == "Dashed"
+					local mDashLen = swMarkCfg.length
+					local mDashGap = swMarkCfg.gap
+					local mPeriod = mDashLen + mDashGap
+					local yMark = hSideTop + 0.04
+
+					local function emitSWMark(pStart: Vector3, pEnd: Vector3, upVec: Vector3)
+						local segLen = (pEnd - pStart).Magnitude
+						if segLen < 0.05 then
+							return
+						end
+						local part = createPart(
+							"SidewalkMarking",
+							swMarkCfg.color,
+							swMarkCfg.material,
+							Vector3.new(segLen, MARK_THICKNESS, mw),
+							CFrame.lookAt((pStart + pEnd) * 0.5, pEnd, upVec) * CFrame.Angles(0, -math.pi / 2, 0)
+						) :: BasePart
+						part.CanCollide = false
+						part.Parent = targetContainer
+					end
+
+					for _, sgn in { -1, 1 } do
+						local drawSide = (sgn < 0 and hasLeftSide) or (sgn > 0 and hasRightSide)
+						if not drawSide then
+							continue
+						end
+						for kLine = 1, n do
+							local lineOff = (kLine - (n + 1) * 0.5) * pitch
+							local lat = sgn * (baseDist + lineOff)
+							if isDottedSW then
+								local phaseShift = -mDashGap * 0.5
+								local emittedSW = 0
+								for i = 1, totalNumSegments do
+									parameters:Pause()
+									local pa = sliceCFrames[i] * Vector3.new(lat, yMark, 0)
+									local pb = sliceCFrames[i + 1] * Vector3.new(lat, yMark, 0)
+									local s0 = centerlineArcLength[i]
+									local s1 = centerlineArcLength[i + 1]
+									local ds = s1 - s0
+									if (pb - pa).Magnitude < 1e-4 or ds < 1e-4 then
+										continue
+									end
+									local a = s0 + phaseShift
+									local b = s1 + phaseShift
+									for k = math.floor(a / mPeriod), math.floor(b / mPeriod) do
+										local dashStart = k * mPeriod
+										local dashEnd = dashStart + mDashLen
+										local clipA = math.max(a, dashStart)
+										local clipB = math.min(b, dashEnd)
+										if clipB - clipA > 0.05 then
+											local u0 = (clipA - a) / ds
+											local u1 = (clipB - a) / ds
+											local dA = pa:Lerp(pb, u0)
+											local dB = pa:Lerp(pb, u1)
+											local dLen = (dB - dA).Magnitude
+											if dLen > 0.05 then
+												local dirUnit = (dB - dA) / dLen
+												local padStart = if clipA == a and a > dashStart + 1e-4 then 0.03 else 0
+												local padEnd = if clipB == b and b < dashEnd - 1e-4 then 0.03 else 0
+												local upRaw = sliceCFrames[i].UpVector:Lerp(sliceCFrames[i + 1].UpVector, (u0 + u1) * 0.5)
+												local upVec = if upRaw.Magnitude > 1e-4 then upRaw.Unit else sliceCFrames[i].UpVector
+												emitSWMark(dA - dirUnit * padStart, dB + dirUnit * padEnd, upVec)
+												emittedSW += 1
+												if emittedSW >= 450 then
+													break
+												end
+												if emittedSW % 25 == 0 then
+													parameters:Pause()
+												end
+											end
+										end
+									end
+									if emittedSW >= 450 then
+										break
+									end
+								end
+							else
+								for i = 1, totalNumSegments do
+									parameters:Pause()
+									local pa = sliceCFrames[i] * Vector3.new(lat, yMark, 0)
+									local pb = sliceCFrames[i + 1] * Vector3.new(lat, yMark, 0)
+									local segDist = (pb - pa).Magnitude
+									if segDist < 1e-4 then
+										continue
+									end
+									local dirUnit = (pb - pa) / segDist
+									emitSWMark(pa - dirUnit * 0.025, pb + dirUnit * 0.025, sliceCFrames[i].UpVector)
+								end
+							end
 						end
 					end
 				end

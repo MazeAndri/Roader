@@ -63,6 +63,18 @@ local defaultAttributes = {
 	CurbMaterial = Enum.Material.Concrete,
 	CurbWidth = 0.9,
 	CurbStripeLength = 4,
+	SidewalkMarkStyle = "Off",
+	SidewalkMarkColor = Color3.fromRGB(234, 185, 38),
+	SidewalkMarkMaterial = Enum.Material.DiamondPlate,
+	SidewalkMarkLines = 1,
+	SidewalkMarkWidth = 1.0,
+	SidewalkMarkLength = 6,
+	SidewalkMarkGap = 4,
+	SidewalkMarkAlign = "Center",
+	SidewalkMarkOffset = 0,
+	SidewalkJoints = false,
+	SidewalkJointSpacing = 8,
+	LastSidewalkWidth = 6,
 	AdjustShowSnappingHelper = false,
 	RoadMaterial = Enum.Material.Concrete,
 	SidewalkMaterial = Enum.Material.Concrete,
@@ -233,6 +245,15 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local hasCurb = curbStyle ~= "Off" and sw > 0.2
 		local effCurbW = if hasCurb then math.min(curbWidth, sw * 0.6) else 0
 
+		local swMarkCfg = readZoneConfig("Sidewalk", "Off", Color3.fromRGB(234, 185, 38), 1)
+		swMarkCfg.lines = math.clamp(swMarkCfg.lines, 1, 5)
+		swMarkCfg.material = resolveMaterial(attributes.SidewalkMarkMaterial, Enum.Material.DiamondPlate)
+		swMarkCfg.width = math.clamp(if type(attributes.SidewalkMarkWidth) == "number" then attributes.SidewalkMarkWidth else 1.0, 0.1, 4)
+		local swMarkAlign = if type(attributes.SidewalkMarkAlign) == "string" then attributes.SidewalkMarkAlign else "Center"
+		local swMarkOffset = math.clamp(if type(attributes.SidewalkMarkOffset) == "number" then attributes.SidewalkMarkOffset else 0, -10, 10)
+		local swJointsEnabled = attributes.SidewalkJoints == true
+		local swJointSpacing = math.clamp(if type(attributes.SidewalkJointSpacing) == "number" then attributes.SidewalkJointSpacing else 8, 2, 40)
+
 		local throughRoad = if attributes.ThroughRoad ~= nil then attributes.ThroughRoad else true
 		local roadMaterial = resolveMaterial(attributes.RoadMaterial, ROAD_MATERIAL)
 		local sidewalkMaterial = resolveMaterial(attributes.SidewalkMaterial, SIDEWALK_MATERIAL)
@@ -331,36 +352,105 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			end
 			if not hasCurb then
 				walkQuad(outerA, outerA + inwardVec, outerB + inwardVec, outerB)
-				return
-			end
-			local ratioWalk = (sw - effCurbW) / sw
-			local walkIn = inwardVec * ratioWalk
-			if ratioWalk > 0.01 then
-				walkQuad(outerA, outerA + walkIn, outerB + walkIn, outerB)
-			end
-			local cA0 = outerA + walkIn
-			local cB0 = outerB + walkIn
-			local cA1 = outerA + inwardVec
-			local cB1 = outerB + inwardVec
-			if curbStyle == "Striped" then
-				local totalLen = (cB0 - cA0).Magnitude
-				local stepsC = math.max(1, math.ceil(totalLen / curbStripeLength))
-				stepsC = math.min(stepsC, 120)
-				for k = 0, stepsC - 1 do
-					local u0 = k / stepsC
-					local u1 = (k + 1) / stepsC
-					local col = if (k % 2 == 0) then curbColor1 else curbColor2
-					quad(
-						at(cA0:Lerp(cB0, u0), hSideTop),
-						at(cA1:Lerp(cB1, u0), hSideTop),
-						at(cA1:Lerp(cB1, u1), hSideTop),
-						at(cA0:Lerp(cB0, u1), hSideTop),
-						col, curbMaterial, "", roadThickness + curbHeight
-					)
-				end
 			else
-				quad(at(cA0, hSideTop), at(cA1, hSideTop), at(cB1, hSideTop), at(cB0, hSideTop),
-					curbColor1, curbMaterial, "", roadThickness + curbHeight)
+				local ratioWalk = (sw - effCurbW) / sw
+				local walkIn = inwardVec * ratioWalk
+				if ratioWalk > 0.01 then
+					walkQuad(outerA, outerA + walkIn, outerB + walkIn, outerB)
+				end
+				local cA0 = outerA + walkIn
+				local cB0 = outerB + walkIn
+				local cA1 = outerA + inwardVec
+				local cB1 = outerB + inwardVec
+				if curbStyle == "Striped" then
+					local totalLen = (cB0 - cA0).Magnitude
+					local stepsC = math.max(1, math.ceil(totalLen / curbStripeLength))
+					stepsC = math.min(stepsC, 120)
+					for k = 0, stepsC - 1 do
+						local u0 = k / stepsC
+						local u1 = (k + 1) / stepsC
+						local col = if (k % 2 == 0) then curbColor1 else curbColor2
+						quad(
+							at(cA0:Lerp(cB0, u0), hSideTop),
+							at(cA1:Lerp(cB1, u0), hSideTop),
+							at(cA1:Lerp(cB1, u1), hSideTop),
+							at(cA0:Lerp(cB0, u1), hSideTop),
+							col, curbMaterial, "", roadThickness + curbHeight
+						)
+					end
+				else
+					quad(at(cA0, hSideTop), at(cA1, hSideTop), at(cB1, hSideTop), at(cB0, hSideTop),
+						curbColor1, curbMaterial, "", roadThickness + curbHeight)
+				end
+			end
+
+			-- Nat Beton (Tile Joints) & Trotoar Marker pada bentang trotoar lurus di persimpangan
+			local walkSpan = sw - effCurbW
+			local stripLen = (outerB - outerA).Magnitude
+			if walkSpan > 0.25 and stripLen > 0.4 then
+				local inUnit = inwardVec.Unit
+				if swJointsEnabled and stripLen > swJointSpacing then
+					local jointColor = sidewalkColor:Lerp(Color3.fromRGB(22, 24, 28), 0.42)
+					local kMax = math.min(80, math.floor((stripLen - 0.5) / swJointSpacing))
+					for k = 1, kMax do
+						local u = (k * swJointSpacing) / stripLen
+						local pOut = at(outerA:Lerp(outerB, u), hSideTop + 0.02)
+						local pIn = pOut + inUnit * walkSpan
+						local jp = createPart(
+							"SidewalkJoint",
+							jointColor,
+							Enum.Material.SmoothPlastic,
+							Vector3.new(walkSpan, 0.03, 0.14),
+							CFrame.lookAt((pOut + pIn) * 0.5, pIn) * CFrame.Angles(0, -math.pi / 2, 0)
+						)
+						jp.CanCollide = false
+						jp.Parent = targetContainer
+					end
+				end
+				if swMarkCfg.style ~= "Off" then
+					local n = swMarkCfg.lines
+					local mw = math.min(swMarkCfg.width, walkSpan * 0.8)
+					local pitch = mw + math.max(mw * 0.75, 0.3)
+					local bundleHalf = ((n - 1) * pitch + mw) * 0.5
+					-- Di stub intersection, outerA adalah tepi luar trotoar dan inUnit menuju bibir kanstin (walkSpan)
+					local distFromOuter: number
+					if swMarkAlign == "Inner" then
+						distFromOuter = walkSpan - bundleHalf - 0.35 - swMarkOffset
+					elseif swMarkAlign == "Outer" then
+						distFromOuter = bundleHalf + 0.35 + swMarkOffset
+					else
+						distFromOuter = walkSpan * 0.5 - swMarkOffset
+					end
+					distFromOuter = math.clamp(distFromOuter, bundleHalf, math.max(bundleHalf, walkSpan - bundleHalf))
+					local dir = (outerB - outerA) / stripLen
+					for kLine = 1, n do
+						local off = (kLine - (n + 1) * 0.5) * pitch
+						local shift = inUnit * (distFromOuter + off)
+						local p0 = at(outerA + shift, hSideTop + 0.04)
+						local p1 = at(outerB + shift, hSideTop + 0.04)
+						if swMarkCfg.style == "Dashed" then
+							local period = swMarkCfg.length + swMarkCfg.gap
+							local pos = swMarkCfg.gap * 0.5
+							local cnt = 0
+							while pos < stripLen and cnt < 150 do
+								local segEnd = math.min(pos + swMarkCfg.length, stripLen)
+								if segEnd - pos >= 0.3 then
+									local aP = p0 + dir * pos
+									local bP = p0 + dir * segEnd
+									local sp = createPart("SidewalkMarking", swMarkCfg.color, swMarkCfg.material, Vector3.new(segEnd - pos, MARK_THICKNESS, mw), CFrame.lookAt((aP + bP) * 0.5, bP) * CFrame.Angles(0, -math.pi / 2, 0))
+									sp.CanCollide = false
+									sp.Parent = targetContainer
+								end
+								pos += period
+								cnt += 1
+							end
+						else
+							local sp = createPart("SidewalkMarking", swMarkCfg.color, swMarkCfg.material, Vector3.new(stripLen, MARK_THICKNESS, mw), CFrame.lookAt((p0 + p1) * 0.5, p1) * CFrame.Angles(0, -math.pi / 2, 0))
+							sp.CanCollide = false
+							sp.Parent = targetContainer
+						end
+					end
+				end
 			end
 		end
 
