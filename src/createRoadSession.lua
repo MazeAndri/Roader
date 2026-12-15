@@ -62,10 +62,41 @@ export type SelectionState = {
 	Blend: boolean,
 	HaveLaneMarkings: boolean,
 	TextureLaneMarkings: boolean,
-	MarkingStyle: string,
-	DashLength: number,
-	DashGap: number,
-	DashEdgeLines: boolean,
+	-- Permukaan jalan & trotoar
+	RoadColor: Color3,
+	RoadMaterial: Enum.Material,
+	SidewalkColor: Color3,
+	SidewalkMaterial: Enum.Material,
+	-- 3 zona marka independen
+	CenterMarkStyle: string,
+	CenterMarkColor: Color3,
+	CenterMarkMaterial: Enum.Material,
+	CenterMarkLines: number,
+	CenterMarkWidth: number,
+	CenterMarkLength: number,
+	CenterMarkGap: number,
+	SideMarkStyle: string,
+	SideMarkColor: Color3,
+	SideMarkMaterial: Enum.Material,
+	SideMarkLines: number,
+	SideMarkWidth: number,
+	SideMarkLength: number,
+	SideMarkGap: number,
+	EdgeMarkStyle: string,
+	EdgeMarkColor: Color3,
+	EdgeMarkMaterial: Enum.Material,
+	EdgeMarkLines: number,
+	EdgeMarkWidth: number,
+	EdgeMarkLength: number,
+	EdgeMarkGap: number,
+	EdgeMarkOffset: number,
+	-- Kanstin / Curb trotoar
+	CurbStyle: string,
+	CurbColor1: Color3,
+	CurbColor2: Color3,
+	CurbMaterial: Enum.Material,
+	CurbWidth: number,
+	CurbStripeLength: number,
 	MaxAngle: number,
 	LaneCount: number,
 	LaneWidth: number,
@@ -151,9 +182,9 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so RoadHelper works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "2.1"
+local ROADER_GEN_VERSION = "2.3"
 
--- Memastikan ProceduralModel memakai generator Roader v2.1 (mendukung RoadThickness -Y, SidewalkHeight, Guardrail, AutoProps, dan marka putus-putus DashLength/DashGap).
+-- Memastikan ProceduralModel memakai generator Roader v2.3 (3 zona marka independen Center/Side/Edge, Kanstin/Curb belang 2 warna, serta Road/Sidewalk Color & Material).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
 	local templateName = GENERATOR_MODULE_NAMES[kind]
 	local templateGen = Templates:FindFirstChild(templateName)
@@ -1714,6 +1745,27 @@ local function createRoadSession(plugin: Plugin)
 		if selected.Segment.Kind == "Intersection" then
 			laneAxisSuffix = if selected.Id == "XPlus" or selected.Id == "XMinus" then "X" else "Z"
 		end
+		local m = selected.Segment.Model
+		local function readMat(attrName: string, fallback: Enum.Material): Enum.Material
+			local v = m:GetAttribute(attrName)
+			if typeof(v) == "EnumItem" and (v :: EnumItem).EnumType == Enum.Material then
+				return v :: Enum.Material
+			elseif type(v) == "string" then
+				local ok, mat = pcall(function()
+					return (Enum.Material :: any)[v]
+				end)
+				if ok and typeof(mat) == "EnumItem" then
+					return mat :: Enum.Material
+				end
+			end
+			return fallback
+		end
+		local function readCol(attrName: string, fallback: Color3): Color3
+			local v = m:GetAttribute(attrName)
+			return if typeof(v) == "Color3" then v :: Color3 else fallback
+		end
+		local fallbackCenterCol = readCol("CenterlineColor", Color3.fromRGB(244, 205, 47))
+		local fallbackLaneCol = readCol("LaneMarkingColor", Color3.fromRGB(220, 220, 218))
 		return {
 			Kind = if partner then "closed" else "open",
 			SegmentKind = selected.Segment.Kind,
@@ -1722,28 +1774,61 @@ local function createRoadSession(plugin: Plugin)
 			Dir = RoadMath.getAdjustValue(selected, "Dir"),
 			Grade = RoadMath.getAdjustValue(selected, "Grade"),
 			Bank = RoadMath.getAdjustValue(selected, "Bank"),
-			Blend = selected.Segment.Model:GetAttribute("Blend") == true,
-			HaveLaneMarkings = selected.Segment.Model:GetAttribute("HaveLaneMarkings") ~= false,
-			TextureLaneMarkings = selected.Segment.Model:GetAttribute("TextureLaneMarkings") == true,
-			MarkingStyle = (selected.Segment.Model:GetAttribute("MarkingStyle") :: string?) or "Solid",
-			DashLength = (selected.Segment.Model:GetAttribute("DashLength") :: number?) or 8,
-			DashGap = (selected.Segment.Model:GetAttribute("DashGap") :: number?) or 10,
-			DashEdgeLines = selected.Segment.Model:GetAttribute("DashEdgeLines") == true,
-			MaxAngle = (selected.Segment.Model:GetAttribute("MaxAngle") :: number?) or 10,
+			Blend = m:GetAttribute("Blend") == true,
+			HaveLaneMarkings = m:GetAttribute("HaveLaneMarkings") ~= false,
+			TextureLaneMarkings = m:GetAttribute("TextureLaneMarkings") == true,
+			-- Permukaan jalan & trotoar
+			RoadColor = readCol("RoadColor", Color3.fromRGB(140, 140, 136)),
+			RoadMaterial = readMat("RoadMaterial", Enum.Material.Pebble),
+			SidewalkColor = readCol("SidewalkColor", Color3.fromRGB(163, 162, 165)),
+			SidewalkMaterial = readMat("SidewalkMaterial", Enum.Material.Concrete),
+			-- Center Marker
+			CenterMarkStyle = (m:GetAttribute("CenterMarkStyle") :: string?) or "Dashed",
+			CenterMarkColor = readCol("CenterMarkColor", fallbackCenterCol),
+			CenterMarkMaterial = readMat("CenterMarkMaterial", Enum.Material.Sand),
+			CenterMarkLines = (m:GetAttribute("CenterMarkLines") :: number?) or 1,
+			CenterMarkWidth = (m:GetAttribute("CenterMarkWidth") :: number?) or 0.8,
+			CenterMarkLength = (m:GetAttribute("CenterMarkLength") :: number?) or 8,
+			CenterMarkGap = (m:GetAttribute("CenterMarkGap") :: number?) or 10,
+			-- Side Marker
+			SideMarkStyle = (m:GetAttribute("SideMarkStyle") :: string?) or "Dashed",
+			SideMarkColor = readCol("SideMarkColor", fallbackLaneCol),
+			SideMarkMaterial = readMat("SideMarkMaterial", Enum.Material.Sand),
+			SideMarkLines = (m:GetAttribute("SideMarkLines") :: number?) or 1,
+			SideMarkWidth = (m:GetAttribute("SideMarkWidth") :: number?) or 0.8,
+			SideMarkLength = (m:GetAttribute("SideMarkLength") :: number?) or 8,
+			SideMarkGap = (m:GetAttribute("SideMarkGap") :: number?) or 10,
+			-- Edge Marker
+			EdgeMarkStyle = (m:GetAttribute("EdgeMarkStyle") :: string?) or "Solid",
+			EdgeMarkColor = readCol("EdgeMarkColor", fallbackLaneCol),
+			EdgeMarkMaterial = readMat("EdgeMarkMaterial", Enum.Material.Sand),
+			EdgeMarkLines = (m:GetAttribute("EdgeMarkLines") :: number?) or 1,
+			EdgeMarkWidth = (m:GetAttribute("EdgeMarkWidth") :: number?) or 0.8,
+			EdgeMarkLength = (m:GetAttribute("EdgeMarkLength") :: number?) or 8,
+			EdgeMarkGap = (m:GetAttribute("EdgeMarkGap") :: number?) or 10,
+			EdgeMarkOffset = (m:GetAttribute("EdgeMarkOffset") :: number?) or 2.2,
+			-- Kanstin / Curb Trotoar
+			CurbStyle = (m:GetAttribute("CurbStyle") :: string?) or "Off",
+			CurbColor1 = readCol("CurbColor1", Color3.fromRGB(236, 236, 236)),
+			CurbColor2 = readCol("CurbColor2", Color3.fromRGB(34, 36, 42)),
+			CurbMaterial = readMat("CurbMaterial", Enum.Material.Concrete),
+			CurbWidth = (m:GetAttribute("CurbWidth") :: number?) or 0.9,
+			CurbStripeLength = (m:GetAttribute("CurbStripeLength") :: number?) or 4,
+			MaxAngle = (m:GetAttribute("MaxAngle") :: number?) or 10,
 			-- For intersections, the lane layout of the selected end's road
-			LaneCount = (selected.Segment.Model:GetAttribute("LaneCount" .. laneAxisSuffix) :: number?) or 1,
-			LaneWidth = (selected.Segment.Model:GetAttribute("LaneWidth" .. laneAxisSuffix) :: number?) or 16,
-			RoadThickness = (selected.Segment.Model:GetAttribute("RoadThickness") :: number?) or 2,
-			SidewalkWidth = (selected.Segment.Model:GetAttribute("SidewalkWidth") :: number?) or 0,
-			SidewalkHeight = (selected.Segment.Model:GetAttribute("SidewalkHeight") :: number?) or 0.6,
-			SidewalkSide = (selected.Segment.Model:GetAttribute("SidewalkSide") :: string?) or "Both",
-			Guardrail = (selected.Segment.Model:GetAttribute("Guardrail") :: string?) or "None",
-			AutoProps = (selected.Segment.Model:GetAttribute("AutoProps") :: string?) or "None",
-			PropSpacing = (selected.Segment.Model:GetAttribute("PropSpacing") :: number?) or 40,
-			IntersectionAngle = (selected.Segment.Model:GetAttribute("IntersectionAngle") :: number?) or 90,
+			LaneCount = (m:GetAttribute("LaneCount" .. laneAxisSuffix) :: number?) or 1,
+			LaneWidth = (m:GetAttribute("LaneWidth" .. laneAxisSuffix) :: number?) or 16,
+			RoadThickness = (m:GetAttribute("RoadThickness") :: number?) or 2,
+			SidewalkWidth = (m:GetAttribute("SidewalkWidth") :: number?) or 0,
+			SidewalkHeight = (m:GetAttribute("SidewalkHeight") :: number?) or 0.6,
+			SidewalkSide = (m:GetAttribute("SidewalkSide") :: string?) or "Both",
+			Guardrail = (m:GetAttribute("Guardrail") :: string?) or "None",
+			AutoProps = (m:GetAttribute("AutoProps") :: string?) or "None",
+			PropSpacing = (m:GetAttribute("PropSpacing") :: number?) or 40,
+			IntersectionAngle = (m:GetAttribute("IntersectionAngle") :: number?) or 90,
 			CornerRadius = math.round((selected.Segment.Size.X - selected.Segment.Width
-				- 2 * ((selected.Segment.Model:GetAttribute("CrossingWidth") :: number?) or 0)) * 50) / 100,
-			CrossingWidth = (selected.Segment.Model:GetAttribute("CrossingWidth") :: number?) or 0,
+				- 2 * ((m:GetAttribute("CrossingWidth") :: number?) or 0)) * 50) / 100,
+			CrossingWidth = (m:GetAttribute("CrossingWidth") :: number?) or 0,
 		} :: any
 	end
 

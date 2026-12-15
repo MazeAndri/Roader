@@ -29,10 +29,10 @@ Colors.ACCENT_BLUE_HOVER = Color3.fromRGB(76, 136, 242)
 Colors.ACCENT_GREEN = Color3.fromRGB(38, 134, 96)
 Colors.ACCENT_GREEN_HOVER = Color3.fromRGB(48, 154, 112)
 Colors.ACCENT_AMBER = Color3.fromRGB(217, 155, 56)
-Colors.DANGER_BG = Color3.fromRGB(56, 28, 33)
-Colors.DANGER_BG_HOVER = Color3.fromRGB(76, 35, 42)
-Colors.DANGER_BORDER = Color3.fromRGB(118, 48, 58)
-Colors.DANGER_TEXT = Color3.fromRGB(242, 136, 144)
+-- Warna flat simpel untuk tombol Close (tanpa stroke)
+Colors.DANGER_BG = Color3.fromRGB(164, 46, 52)
+Colors.DANGER_BG_HOVER = Color3.fromRGB(184, 56, 62)
+Colors.DANGER_TEXT = Colors.TEXT_PRIMARY
 
 -- Alias kompatibilitas untuk komponen lama
 Colors.BLACK = Colors.SURFACE_BG

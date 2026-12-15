@@ -31,12 +31,41 @@ local defaultAttributes = {
 	BlendAngle = 30,
 	HaveLaneMarkings = true,
 	TextureLaneMarkings = false,
-	MarkingStyle = "Solid",
+	MarkingStyle = "Dashed",
 	DashLength = 8,
 	DashGap = 10,
 	DashEdgeLines = false,
+	CenterMarkStyle = "Dashed",
+	CenterMarkColor = Color3.fromRGB(244, 205, 47),
+	CenterMarkMaterial = Enum.Material.Sand,
+	CenterMarkLines = 1,
+	CenterMarkWidth = 0.8,
+	CenterMarkLength = 8,
+	CenterMarkGap = 10,
+	SideMarkStyle = "Dashed",
+	SideMarkColor = Color3.fromRGB(220, 220, 218),
+	SideMarkMaterial = Enum.Material.Sand,
+	SideMarkLines = 1,
+	SideMarkWidth = 0.8,
+	SideMarkLength = 8,
+	SideMarkGap = 10,
+	EdgeMarkStyle = "Solid",
+	EdgeMarkColor = Color3.fromRGB(220, 220, 218),
+	EdgeMarkMaterial = Enum.Material.Sand,
+	EdgeMarkLines = 1,
+	EdgeMarkWidth = 0.8,
+	EdgeMarkLength = 8,
+	EdgeMarkGap = 10,
+	EdgeMarkOffset = 2.2,
+	CurbStyle = "Off",
+	CurbColor1 = Color3.fromRGB(236, 236, 236),
+	CurbColor2 = Color3.fromRGB(34, 36, 42),
+	CurbMaterial = Enum.Material.Concrete,
+	CurbWidth = 0.9,
+	CurbStripeLength = 4,
 	AdjustShowSnappingHelper = false,
 	RoadMaterial = Enum.Material.Concrete,
+	SidewalkMaterial = Enum.Material.Concrete,
 	CenterlineColor = Color3.fromRGB(244, 205, 47),
 	LaneMarkingColor = Color3.fromRGB(163, 161, 165),
 	RoadColor = Color3.fromRGB(26, 42, 52),
@@ -130,19 +159,85 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local sidewalkColor = attributes.SidewalkColor
 		local centerlineColor = attributes.CenterlineColor
 		local laneMarkingColor = attributes.LaneMarkingColor
+		local function resolveMaterial(val: any, fallback: Enum.Material): Enum.Material
+			if typeof(val) == "EnumItem" and val.EnumType == Enum.Material then
+				return val :: Enum.Material
+			elseif type(val) == "string" then
+				local ok, mat = pcall(function()
+					return (Enum.Material :: any)[val]
+				end)
+				if ok and typeof(mat) == "EnumItem" then
+					return mat :: Enum.Material
+				end
+			end
+			return fallback
+		end
+
+		local function readZoneConfig(prefix: string, defaultStyle: string, defaultColor: Color3, defaultLines: number)
+			local style = attributes[prefix .. "MarkStyle"]
+			if type(style) ~= "string" then
+				style = defaultStyle
+			end
+			local col = attributes[prefix .. "MarkColor"]
+			if typeof(col) ~= "Color3" then
+				col = defaultColor
+			end
+			local mat = resolveMaterial(attributes[prefix .. "MarkMaterial"], SAND)
+			local lines = math.clamp(
+				math.round(if type(attributes[prefix .. "MarkLines"]) == "number" then attributes[prefix .. "MarkLines"] else defaultLines),
+				1,
+				10
+			)
+			local lineW = math.clamp(
+				if type(attributes[prefix .. "MarkWidth"]) == "number" then attributes[prefix .. "MarkWidth"] else MARK_WIDTH,
+				0.1,
+				8
+			)
+			local dashLen = math.clamp(
+				if type(attributes[prefix .. "MarkLength"]) == "number" then attributes[prefix .. "MarkLength"] else 8,
+				0.5,
+				120
+			)
+			local dashGap = math.clamp(
+				if type(attributes[prefix .. "MarkGap"]) == "number" then attributes[prefix .. "MarkGap"] else 10,
+				0.5,
+				240
+			)
+			return {
+				style = style,
+				color = col,
+				material = mat,
+				lines = lines,
+				width = lineW,
+				length = dashLen,
+				gap = dashGap,
+			}
+		end
+
 		local haveLaneMarkings = if attributes.HaveLaneMarkings ~= nil then attributes.HaveLaneMarkings else true
 		local textureLaneMarkings = attributes.TextureLaneMarkings
-		local markingStyle = if type(attributes.MarkingStyle) == "string" then attributes.MarkingStyle else "Solid"
-		local isDashedStyle = markingStyle == "Dashed"
-		local dashLength = math.clamp(if type(attributes.DashLength) == "number" then attributes.DashLength else 8, 1, 100)
-		local dashGap = math.clamp(if type(attributes.DashGap) == "number" then attributes.DashGap else 10, 1, 200)
-		local dashEdgeLines = isDashedStyle and (attributes.DashEdgeLines == true)
-		-- ThroughRoad = false drops the -X stub, turning the crossing into a T
-		-- junction: the straight Z road becomes the continuous crossbar, and
-		-- the ANGLED X road is the side road approaching from the +X side only
+		local centerCfg = readZoneConfig("Center", "Dashed", centerlineColor, 1)
+		local sideCfg = readZoneConfig("Side", "Dashed", laneMarkingColor, 1)
+		local edgeCfg = readZoneConfig("Edge", "Solid", laneMarkingColor, 1)
+		local rawEdgeOffset = if type(attributes.EdgeMarkOffset) == "number" then attributes.EdgeMarkOffset else 2.2
+		local edgePitch = edgeCfg.width + math.max(edgeCfg.width * 0.75, 0.35)
+		local edgeBundleHalf = ((edgeCfg.lines - 1) * edgePitch + edgeCfg.width) * 0.5
+		local edgeInsetEff = math.max(0, rawEdgeOffset) + edgeBundleHalf
+
+		local curbStyle = if type(attributes.CurbStyle) == "string" then attributes.CurbStyle else "Off"
+		local curbColor1 = if typeof(attributes.CurbColor1) == "Color3" then attributes.CurbColor1 else Color3.fromRGB(236, 236, 236)
+		local curbColor2 = if typeof(attributes.CurbColor2) == "Color3" then attributes.CurbColor2 else Color3.fromRGB(34, 36, 42)
+		local curbMaterial = resolveMaterial(attributes.CurbMaterial, SIDEWALK_MATERIAL)
+		local curbWidth = math.clamp(if type(attributes.CurbWidth) == "number" then attributes.CurbWidth else 0.9, 0.2, 4)
+		local curbStripeLength = math.clamp(if type(attributes.CurbStripeLength) == "number" then attributes.CurbStripeLength else 4, 1, 40)
+		local hasCurb = curbStyle ~= "Off" and sw > 0.2
+		local effCurbW = if hasCurb then math.min(curbWidth, sw * 0.6) else 0
+
 		local throughRoad = if attributes.ThroughRoad ~= nil then attributes.ThroughRoad else true
-		local roadMaterial = attributes.RoadMaterial or ROAD_MATERIAL
+		local roadMaterial = resolveMaterial(attributes.RoadMaterial, ROAD_MATERIAL)
+		local sidewalkMaterial = resolveMaterial(attributes.SidewalkMaterial, SIDEWALK_MATERIAL)
 		local roadMaterialVariant = if roadMaterial == ROAD_MATERIAL then ROAD_MATERIAL_VARIANT else ""
+		local sidewalkMaterialVariant = if sidewalkMaterial == SIDEWALK_MATERIAL then SIDEWALK_MATERIAL_VARIANT else ""
 
 		local maxAngle = math.rad(attributes.MaxAngle or 10)
 		local crossingWidth = math.max(attributes.CrossingWidth or 0, 0)
@@ -226,7 +321,47 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				return
 			end
 			quad(at(p1, hSideTop), at(p2, hSideTop), at(p3, hSideTop), at(p4, hSideTop),
-				sidewalkColor, SIDEWALK_MATERIAL, SIDEWALK_MATERIAL_VARIANT, roadThickness + curbHeight)
+				sidewalkColor, sidewalkMaterial, sidewalkMaterialVariant, roadThickness + curbHeight)
+		end
+
+		-- Gambar 1 bentang lurus trotoar + kanstin (p1..p4 dengan p1->p2 ke arah badan jalan)
+		local function walkStripWithCurb(outerA: Vector3, outerB: Vector3, inwardVec: Vector3)
+			if sw <= 0.01 then
+				return
+			end
+			if not hasCurb then
+				walkQuad(outerA, outerA + inwardVec, outerB + inwardVec, outerB)
+				return
+			end
+			local ratioWalk = (sw - effCurbW) / sw
+			local walkIn = inwardVec * ratioWalk
+			if ratioWalk > 0.01 then
+				walkQuad(outerA, outerA + walkIn, outerB + walkIn, outerB)
+			end
+			local cA0 = outerA + walkIn
+			local cB0 = outerB + walkIn
+			local cA1 = outerA + inwardVec
+			local cB1 = outerB + inwardVec
+			if curbStyle == "Striped" then
+				local totalLen = (cB0 - cA0).Magnitude
+				local stepsC = math.max(1, math.ceil(totalLen / curbStripeLength))
+				stepsC = math.min(stepsC, 120)
+				for k = 0, stepsC - 1 do
+					local u0 = k / stepsC
+					local u1 = (k + 1) / stepsC
+					local col = if (k % 2 == 0) then curbColor1 else curbColor2
+					quad(
+						at(cA0:Lerp(cB0, u0), hSideTop),
+						at(cA1:Lerp(cB1, u0), hSideTop),
+						at(cA1:Lerp(cB1, u1), hSideTop),
+						at(cA0:Lerp(cB0, u1), hSideTop),
+						col, curbMaterial, "", roadThickness + curbHeight
+					)
+				end
+			else
+				quad(at(cA0, hSideTop), at(cA1, hSideTop), at(cB1, hSideTop), at(cB0, hSideTop),
+					curbColor1, curbMaterial, "", roadThickness + curbHeight)
+			end
 		end
 
 		-- Blend skirt: one sloped box hanging off an outer boundary edge,
@@ -350,32 +485,43 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						tri(at(Pin, hRoadTop), at(center + dirs[i] * r, hRoadTop), at(center + dirs[i + 1] * r, hRoadTop),
 							roadColor, roadMaterial, roadMaterialVariant, roadThickness)
 					end
-					-- Sidewalk band: from the pavement-edge arc inward to the
-					-- curb face (the flare fan provides its asphalt shoulder)
+					-- Sidewalk band + Kanstin (Curb) di sepanjang lengkung sudut persimpangan
+					local arcDist = 0
 					for i = 1, steps do
 						local inA = center + dirs[i] * r
 						local inB = center + dirs[i + 1] * r
+						local walkOutR = r + sw - effCurbW
+						local walkA = center + dirs[i] * walkOutR
+						local walkB = center + dirs[i + 1] * walkOutR
 						local outA = center + dirs[i] * (r + sw)
 						local outB = center + dirs[i + 1] * (r + sw)
-						walkQuad(inA, outA, outB, inB)
+						if not hasCurb then
+							walkQuad(inA, outA, outB, inB)
+						else
+							if sw - effCurbW > 0.02 then
+								walkQuad(inA, walkA, walkB, inB)
+							end
+							local chordLen = (outB - outA).Magnitude
+							local col = if curbStyle == "Striped" and (math.floor(arcDist / curbStripeLength) % 2 == 1)
+								then curbColor2
+								else curbColor1
+							quad(at(walkA, hSideTop), at(outA, hSideTop), at(outB, hSideTop), at(walkB, hSideTop),
+								col, curbMaterial, "", roadThickness + curbHeight)
+							arcDist += chordLen
+						end
 					end
-					-- Straight sidewalk strips from the arc ends to the open
-					-- ends, INSIDE the pavement edge like the road profile
+					-- Straight sidewalk strips from the arc ends to the open ends
 					if dzAvail - d > 1e-3 then
 						local inward = nZ * (-sZ * sw)
 						local endEdge = Pin + eZdir * dzAvail
-						walkQuad(T1, T1 + inward, endEdge + inward, endEdge)
+						walkStripWithCurb(T1, endEdge, inward)
 					end
 					if dxAvail - d > 1e-3 then
 						local inward = nX * (-sX * sw)
 						local endEdge = Pin + eXdir * dxAvail
-						walkQuad(T2, T2 + inward, endEdge + inward, endEdge)
+						walkStripWithCurb(T2, endEdge, inward)
 					end
 					if attributes.Blend then
-						-- Skirt along this corner's stretch of the boundary: the
-						-- arc (outward = radially toward the fillet centre, which
-						-- sits outside the pavement) plus the straight runs out
-						-- to the open ends
 						for i = 1, steps do
 							local aPt = center + dirs[i] * r
 							local bPt = center + dirs[i + 1] * r
@@ -388,18 +534,14 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							blendBox(T2, Pin + eXdir * dxAvail, nX * sX)
 						end
 					end
-					-- Edge-line arc (concentric, EDGE_INSET inside the curb
-					-- face, i.e. sw + EDGE_INSET inward of the pavement edge) and
-					-- the handover points for the stubs' straight edge lines
+					-- Edge-line arc mengikuti EdgeMarkOffset & EdgeMarkWidth
 					local edgeArc = {}
 					for i = 1, steps + 1 do
-						edgeArc[i] = center + dirs[i] * (r + sw + EDGE_INSET)
+						edgeArc[i] = center + dirs[i] * (r + sw + edgeInsetEff)
 					end
 					cornerData[sZ .. "," .. sX] = {
 						edgeArc = edgeArc,
-						-- Miter extension so consecutive chord strips meet at
-						-- their outer corners instead of leaving a wedge gap
-						edgeExtend = (MARK_WIDTH / 2) * math.tan(math.abs(sweep) / (2 * steps)),
+						edgeExtend = (edgeCfg.width / 2) * math.tan(math.abs(sweep) / (2 * steps)),
 						tZ = -sX * Pin.Z + d,
 						tX = sZ * Pin:Dot(uX) + d,
 					}
@@ -413,7 +555,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			local a = Vector3.new(-wZ / 2, 0, -halfZ)
 			local b = Vector3.new(-wZ / 2, 0, halfZ)
 			local inward = Vector3.new(sw, 0, 0)
-			walkQuad(a, a + inward, b + inward, b)
+			walkStripWithCurb(a, b, inward)
 			if attributes.Blend then
 				blendBox(a, b, -Vector3.xAxis)
 			end
@@ -426,16 +568,16 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		]]
 		if haveLaneMarkings then
 			local markingCount = 0
-			local function markingStrip(a: Vector3, b: Vector3, color, width)
+			local function markingStrip(a: Vector3, b: Vector3, color, width, mat: Enum.Material?)
 				local pa, pb = at(a, hRoadTop + 0.05), at(b, hRoadTop + 0.05)
 				local len = (pb - pa).Magnitude
-				if len < 0.5 then
+				if len < 0.3 then
 					return
 				end
 				local part = createPart(
 					"RoadMarking",
 					color,
-					SAND,
+					mat or SAND,
 					Vector3.new(len, MARK_THICKNESS, width),
 					CFrame.lookAt((pa + pb) / 2, pb) * CFrame.Angles(0, -math.pi / 2, 0)
 				)
@@ -447,9 +589,6 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					texture.ColorMap = "rbxassetid://127451784449848"
 					texture.StudsPerTileU = 21.4
 					texture.StudsPerTileV = width
-					-- Sequence-seeded offset so consecutive strips (corner
-					-- arc chords, crosswalk stripes) don't visibly repeat the
-					-- same slice of the texture
 					markingCount += 1
 					texture.OffsetStudsU = (markingCount * 7.31) % 21.4
 					texture.Parent = part
@@ -458,92 +597,93 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				part.Parent = targetContainer
 			end
 
-			local function markingStripDashed(a: Vector3, b: Vector3, color, width)
+			local function markingStripDashed(a: Vector3, b: Vector3, color, width, mat: Enum.Material?, dLen: number, dGap: number)
 				local total = (b - a).Magnitude
-				if total < 0.5 then
+				if total < 0.3 then
 					return
 				end
 				local dir = (b - a) / total
-				local period = dashLength + dashGap
-				local pos = dashGap * 0.5
+				local period = dLen + dGap
+				local pos = dGap * 0.5
 				local count = 0
 				while pos < total and count < 200 do
-					local segEnd = math.min(pos + dashLength, total)
-					if segEnd - pos >= 0.5 then
-						markingStrip(a + dir * pos, a + dir * segEnd, color, width)
+					local segEnd = math.min(pos + dLen, total)
+					if segEnd - pos >= 0.3 then
+						markingStrip(a + dir * pos, a + dir * segEnd, color, width, mat)
 					end
 					pos += period
 					count += 1
 				end
 			end
 
-			-- The lane marking lats/colors for one road
+			-- Marka stub persimpangan mengikuti konfigurasi independen Center / Side / Edge
 			local function buildMarkings(laneWidth, numLanes, w)
-				local edgeLine = w / 2 - sw - EDGE_INSET
-				local markings = {
-					{ lat = -edgeLine, color = laneMarkingColor, isEdge = true, isDotted = dashEdgeLines },
-					{ lat = edgeLine, color = laneMarkingColor, isEdge = true, isDotted = dashEdgeLines },
-				}
-				if numLanes % 2 == 0 then
-					for i = 1, numLanes / 2 - 1 do
-						table.insert(markings, { lat = -i * laneWidth, color = laneMarkingColor, isDotted = isDashedStyle })
-						table.insert(markings, { lat = i * laneWidth, color = laneMarkingColor, isDotted = isDashedStyle })
+				local roadHalf = w / 2 - sw
+				local markings = {}
+				local function addBundle(baseLat: number, cfg, isEdge: boolean?)
+					if cfg.style == "Off" then
+						return
 					end
-					if isDashedStyle then
-						table.insert(markings, { lat = 0, color = centerlineColor, isDotted = true })
+					local n = cfg.lines
+					local mw = cfg.width
+					local pitch = mw + math.max(mw * 0.75, 0.35)
+					for k = 1, n do
+						local offset = (k - (n + 1) * 0.5) * pitch
+						table.insert(markings, {
+							lat = baseLat + offset,
+							color = cfg.color,
+							material = cfg.material,
+							width = mw,
+							isEdge = isEdge,
+							isDotted = cfg.style == "Dashed",
+							dashLength = cfg.length,
+							dashGap = cfg.gap,
+						})
+					end
+				end
+
+				local edgeBase = math.max(0.1, roadHalf - math.min(edgeInsetEff, math.max(0, roadHalf - 0.1)))
+				addBundle(-edgeBase, edgeCfg, true)
+				addBundle(edgeBase, edgeCfg, true)
+				addBundle(0, centerCfg, false)
+				if numLanes >= 3 then
+					if numLanes % 2 == 0 then
+						for i = 1, numLanes / 2 - 1 do
+							addBundle(-i * laneWidth, sideCfg, false)
+							addBundle(i * laneWidth, sideCfg, false)
+						end
 					else
-						table.insert(markings, { lat = -CENTER_OFFSET, color = centerlineColor })
-						table.insert(markings, { lat = CENTER_OFFSET, color = centerlineColor })
-					end
-				elseif numLanes == 1 then
-					if isDashedStyle then
-						table.insert(markings, { lat = 0, color = centerlineColor, isDotted = true })
-					end
-				else
-					local halfLaneWidth = laneWidth / 2
-					for _, sign in { -1, 1 } do
+						local halfLaneWidth = laneWidth / 2
 						for i = 1, (numLanes - 1) / 2 do
-							local lat = (halfLaneWidth + (i - 1) * laneWidth) * sign
-							if i == 1 then
-								if isDashedStyle then
-									table.insert(markings, { lat = lat, color = centerlineColor, isDotted = true })
-								else
-									table.insert(markings, { lat = lat - sign, color = centerlineColor })
-									table.insert(markings, { lat = lat, color = centerlineColor })
-								end
-							else
-								table.insert(markings, { lat = lat, color = laneMarkingColor, isDotted = isDashedStyle })
-							end
+							local lat = halfLaneWidth + (i - 1) * laneWidth
+							addBundle(-lat, sideCfg, false)
+							addBundle(lat, sideCfg, false)
 						end
 					end
 				end
 				return markings
 			end
 
-			-- The outermost lane markings follow the corner curves. Each
-			-- chord strip is miter-extended so the OUTER corners of
-			-- consecutive strips join, rather than their centrelines.
-			for _, data in cornerData do
-				local pts = data.edgeArc
-				for i = 1, #pts - 1 do
-					local dir = (pts[i + 1] - pts[i]).Unit
-					markingStrip(
-						pts[i] - dir * data.edgeExtend,
-						pts[i + 1] + dir * data.edgeExtend,
-						laneMarkingColor,
-						MARK_WIDTH
-					)
+			-- Lengkung marka tepi di sudut belokan persimpangan
+			if edgeCfg.style ~= "Off" then
+				for _, data in cornerData do
+					local pts = data.edgeArc
+					for i = 1, #pts - 1 do
+						local dir = (pts[i + 1] - pts[i]).Unit
+						markingStrip(
+							pts[i] - dir * data.edgeExtend,
+							pts[i + 1] + dir * data.edgeExtend,
+							edgeCfg.color,
+							edgeCfg.width,
+							edgeCfg.material
+						)
+					end
 				end
 			end
 
-			-- One road's stub markings. All lane lines of a stub end on a
-			-- SQUARE cut (perpendicular to the road) placed just clear of the
-			-- crossing road, with a perpendicular stop bar across the approach
-			-- lanes. Edge lines instead run to the corner arc tangency and
-			-- continue around the corner (drawn above).
 			local function drawStubMarkings(u, n, w, laneWidth, numLanes, othN, othW, faceDistFn, edgeCutFn, stubs, skipEdgeLatSide)
 				local markings = buildMarkings(laneWidth, numLanes, w)
-				local edgeLine = w / 2 - sw - EDGE_INSET
+				local edgeLine = math.max(0.1, w / 2 - sw - edgeInsetEff)
 				for _, s in stubs do
 					local dir = u * s
 					local dDotOth = dir:Dot(othN)
@@ -551,18 +691,13 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					local function tInnerAt(lat)
 						return (othSide * othW / 2 - (n * lat):Dot(othN)) / dDotOth
 					end
-					-- The stop bar sits a fixed distance in from the open end
-					-- (clamped clear of the crossing road when the box is small),
-					-- so a bigger box leaves more open pavement in the middle
 					local tCutMin = math.max(tInnerAt(-edgeLine), tInnerAt(edgeLine)) + MARK_SETBACK
 					local tEnd = faceDistFn(0, s)
-					-- A crosswalk claims its space in front of the stop line
 					local crossingSpace = if crossingWidth > 0 then crossingWidth + CROSSWALK_GAP else 0
 					local tBar = math.max(tEnd - STOP_LINE_END_DISTANCE, tCutMin + STOP_LINE_WIDTH / 2 + crossingSpace)
 					local tMarks = tBar + STOP_LINE_WIDTH / 2 + 1
 					for _, marking in markings do
 						if skipEdgeLatSide and marking.isEdge and math.sign(marking.lat) == skipEdgeLatSide then
-							-- Drawn continuously by the caller instead
 							continue
 						end
 						local base = n * marking.lat
@@ -571,16 +706,16 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							local tEdge = edgeCutFn(s, math.sign(marking.lat)) or tMarks
 							if tFace > tEdge then
 								if marking.isDotted then
-									markingStripDashed(base + dir * tEdge, base + dir * tFace, marking.color, MARK_WIDTH)
+									markingStripDashed(base + dir * tEdge, base + dir * tFace, marking.color, marking.width, marking.material, marking.dashLength, marking.dashGap)
 								else
-									markingStrip(base + dir * tEdge, base + dir * tFace, marking.color, MARK_WIDTH)
+									markingStrip(base + dir * tEdge, base + dir * tFace, marking.color, marking.width, marking.material)
 								end
 							end
 						elseif tFace > tMarks then
 							if marking.isDotted then
-								markingStripDashed(base + dir * tMarks, base + dir * tFace, marking.color, MARK_WIDTH)
+								markingStripDashed(base + dir * tMarks, base + dir * tFace, marking.color, marking.width, marking.material, marking.dashLength, marking.dashGap)
 							else
-								markingStrip(base + dir * tMarks, base + dir * tFace, marking.color, MARK_WIDTH)
+								markingStrip(base + dir * tMarks, base + dir * tFace, marking.color, marking.width, marking.material)
 							end
 						end
 					end
@@ -590,16 +725,14 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					local latSign = math.sign(rightDir:Dot(n))
 					local latA = latSign * (CENTER_OFFSET + 1)
 					local latB = latSign * (edgeLine - 1.5)
-					markingStrip(n * latA + dir * tBar, n * latB + dir * tBar, laneMarkingColor, STOP_LINE_WIDTH)
+					markingStrip(n * latA + dir * tBar, n * latB + dir * tBar, edgeCfg.color, STOP_LINE_WIDTH, edgeCfg.material)
 					if crossingWidth > 0 then
-						-- Zebra crosswalk between the stop bar and the
-						-- junction, spanning the full drivable width
 						local walkFar = tBar - STOP_LINE_WIDTH / 2 - CROSSWALK_GAP
 						local walkNear = walkFar - crossingWidth
 						local span = edgeLine - 1.5
 						local lat = -span + CROSSWALK_STRIPE / 2
 						while lat <= span - CROSSWALK_STRIPE / 2 do
-							markingStrip(n * lat + dir * walkNear, n * lat + dir * walkFar, laneMarkingColor, CROSSWALK_STRIPE)
+							markingStrip(n * lat + dir * walkNear, n * lat + dir * walkFar, edgeCfg.color, CROSSWALK_STRIPE, edgeCfg.material)
 							lat += CROSSWALK_STRIPE * 2
 						end
 					end
@@ -612,11 +745,13 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				local data = cornerData[latSide .. "," .. -s]
 				return if data then data.tZ else nil
 			end, { -1, 1 }, if throughRoad then nil else -1)
-			if not throughRoad then
-				-- The crossbar's far-side (sidewalk side) edge line runs
-				-- continuously from end to end
-				local farEdge = nZ * -(wZ / 2 - sw - EDGE_INSET)
-				markingStrip(farEdge + uZ * -halfZ, farEdge + uZ * halfZ, laneMarkingColor, MARK_WIDTH)
+			if not throughRoad and edgeCfg.style ~= "Off" then
+				local farEdge = nZ * -(math.max(0.1, wZ / 2 - sw - edgeInsetEff))
+				if edgeCfg.style == "Dashed" then
+					markingStripDashed(farEdge + uZ * -halfZ, farEdge + uZ * halfZ, edgeCfg.color, edgeCfg.width, edgeCfg.material, edgeCfg.length, edgeCfg.gap)
+				else
+					markingStrip(farEdge + uZ * -halfZ, farEdge + uZ * halfZ, edgeCfg.color, edgeCfg.width, edgeCfg.material)
+				end
 			end
 			-- Squared ends: every road X marking runs to the same end plane
 			drawStubMarkings(uX, nX, wX, attributes.LaneWidthX, attributes.LaneCountX, nZ, wZ, function(lat, s)

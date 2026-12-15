@@ -7,6 +7,8 @@ local e = React.createElement
 local Colors = require("./PluginGui/Colors")
 local SubPanel = require("./PluginGui/SubPanel")
 local NumberInput = require("./PluginGui/NumberInput")
+local ColorInput = require("./PluginGui/ColorInput")
+local MaterialInput = require("./PluginGui/MaterialInput")
 local Checkbox = require("./PluginGui/Checkbox")
 local ChipForToggle = require("./PluginGui/ChipForToggle")
 local HelpGui = require("./PluginGui/HelpGui")
@@ -37,7 +39,30 @@ local ROADHELPER_CONFIG: PluginGuiTypes.PluginGuiConfig = {
 	TutorialElement = TutorialStub :: any,
 }
 
--- Sub-label kecil tenang untuk memberi nama jelas pada baris segmented control
+-- Preset warna cepat untuk marka jalan & kanstin
+local MARKING_SWATCHES: { Color3 } = {
+	Color3.fromRGB(238, 238, 238), -- White
+	Color3.fromRGB(244, 205, 47), -- Yellow
+	Color3.fromRGB(238, 138, 44), -- Amber
+	Color3.fromRGB(214, 62, 62), -- Red
+	Color3.fromRGB(62, 138, 245), -- Blue
+	Color3.fromRGB(54, 174, 112), -- Green
+	Color3.fromRGB(165, 166, 172), -- Light Grey
+	Color3.fromRGB(32, 34, 40), -- Black
+}
+
+-- Preset warna cepat untuk permukaan jalan & trotoar
+local SURFACE_SWATCHES: { Color3 } = {
+	Color3.fromRGB(36, 39, 46), -- Dark Asphalt
+	Color3.fromRGB(58, 62, 70), -- Asphalt
+	Color3.fromRGB(140, 140, 136), -- Pebble Grey
+	Color3.fromRGB(168, 166, 162), -- Concrete
+	Color3.fromRGB(124, 98, 74), -- Dirt Brown
+	Color3.fromRGB(194, 176, 138), -- Sand
+	Color3.fromRGB(92, 96, 106), -- Cobble Slate
+	Color3.fromRGB(72, 108, 58), -- Moss / Grass
+}
+
 local function FieldSubLabel(props: { Text: string, LayoutOrder: number? })
 	return e("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 14),
@@ -51,9 +76,18 @@ local function FieldSubLabel(props: { Text: string, LayoutOrder: number? })
 	})
 end
 
--- Wadah track gelap untuk bar chip segmented (rapi & tidak mencolok)
+local function SubtleDivider(props: { LayoutOrder: number? })
+	return e("Frame", {
+		Size = UDim2.new(1, 0, 0, 1),
+		BackgroundColor3 = Colors.DIVIDER,
+		BorderSizePixel = 0,
+		LayoutOrder = props.LayoutOrder,
+	})
+end
+
 local function SegmentedTrack(props: {
 	Children: { [string]: any },
+	LayoutOrder: number?,
 })
 	local content: { [string]: any } = {
 		ListLayout = e("UIListLayout", {
@@ -86,6 +120,7 @@ local function SegmentedTrack(props: {
 		BorderSizePixel = 0,
 		BackgroundColor3 = Colors.SURFACE_WELL,
 		AutomaticSize = Enum.AutomaticSize.Y,
+		LayoutOrder = props.LayoutOrder,
 	}, content)
 end
 
@@ -107,7 +142,6 @@ local function getStatusMeta(state: createRoadSession.SelectionState): (string, 
 	end
 end
 
--- Status bar ringkas modern menggantikan kotak teks panjang sebelumnya
 local function StatusPanel(props: {
 	SelectionState: createRoadSession.SelectionState,
 	LayoutOrder: number?,
@@ -254,7 +288,7 @@ local function ParametersPanel(props: {
 	}, {
 		DirectionInput = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Horizontal angle of the road face at this end, pivoting about the endpoint. A joined neighbor's end follows so the joint stays sealed.",
+				HelpRichText = "Horizontal angle of the road face at this end, pivoting about the endpoint.",
 			}),
 			LayoutOrder = nextOrder(),
 			Subject = e(NumberInput, {
@@ -284,7 +318,7 @@ local function ParametersPanel(props: {
 		}),
 		BankInput = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Roll of the road surface at this end, for banking corners. The surface twists smoothly between the two ends' bank angles.",
+				HelpRichText = "Roll of the road surface at this end, for banking corners.",
 			}),
 			LayoutOrder = nextOrder(),
 			Subject = e(NumberInput, {
@@ -300,12 +334,9 @@ local function ParametersPanel(props: {
 	})
 end
 
-local LANE_MARKING_MODES = { "None", "Parts", "Textured" }
-local MARKING_STYLES = { "Solid", "Dashed" }
-
-local function LaneMarkingsPanel(props: {
+-- Kartu konfigurasi warna & material badan jalan + permukaan trotoar
+local function RoadSurfacePanel(props: {
 	SelectionState: createRoadSession.SelectionState,
-	SetLaneMarkings: (mode: string) -> (),
 	SetSegmentAttribute: (name: string, value: any) -> (),
 	LayoutOrder: number?,
 })
@@ -313,17 +344,101 @@ local function LaneMarkingsPanel(props: {
 	if state.Kind == "none" then
 		return nil :: any
 	end
-	local current = if not (state :: any).HaveLaneMarkings
+	local s = state :: any
+	local hasSidewalk = state.SidewalkWidth > 0
+
+	return e(SubPanel, {
+		Title = "Road Surface",
+		Padding = UDim.new(0, 6),
+		LayoutOrder = props.LayoutOrder,
+	}, {
+		RoadColor = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "Color of the main driving road surface (Hex, RGB, or quick swatches).",
+			}),
+			LayoutOrder = 1,
+			Subject = e(ColorInput, {
+				Label = "Road Color",
+				Value = s.RoadColor,
+				Swatches = SURFACE_SWATCHES,
+				ValueChanged = function(c: Color3)
+					props.SetSegmentAttribute("RoadColor", c)
+				end,
+			}),
+		}),
+		RoadMaterial = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "Surface material of the main driving road (Asphalt, Concrete, Pebble, Cobblestone, etc.).",
+			}),
+			LayoutOrder = 2,
+			Subject = e(MaterialInput, {
+				Label = "Road Material",
+				Value = s.RoadMaterial,
+				ValueChanged = function(mat: Enum.Material)
+					props.SetSegmentAttribute("RoadMaterial", mat)
+				end,
+			}),
+		}),
+		SideDivider = if hasSidewalk then e(SubtleDivider, { LayoutOrder = 3 }) else nil,
+		SideColor = if hasSidewalk
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Color of the raised side path / sidewalk surface.",
+				}),
+				LayoutOrder = 4,
+				Subject = e(ColorInput, {
+					Label = "Side Path Color",
+					Value = s.SidewalkColor,
+					Swatches = SURFACE_SWATCHES,
+					ValueChanged = function(c: Color3)
+						props.SetSegmentAttribute("SidewalkColor", c)
+					end,
+				}),
+			})
+			else nil,
+		SideMaterial = if hasSidewalk
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Surface material of the raised side path / sidewalk.",
+				}),
+				LayoutOrder = 5,
+				Subject = e(MaterialInput, {
+					Label = "Side Path Mat",
+					Value = s.SidewalkMaterial,
+					ValueChanged = function(mat: Enum.Material)
+						props.SetSegmentAttribute("SidewalkMaterial", mat)
+					end,
+				}),
+			})
+			else nil,
+	})
+end
+
+local LANE_MARKING_MODES = { "None", "Parts", "Textured" }
+local MARKING_ZONES = { "Center", "Side", "Edge" }
+local ZONE_STYLES = { "Off", "Solid", "Dashed" }
+
+-- Kartu konfigurasi 3 zona marka independen (Center / Side / Edge)
+local function LaneMarkingsPanel(props: {
+	SelectionState: createRoadSession.SelectionState,
+	SetLaneMarkings: (mode: string) -> (),
+	SetSegmentAttribute: (name: string, value: any) -> (),
+	LayoutOrder: number?,
+})
+	local activeZone, setActiveZone = React.useState("Center")
+	local state = props.SelectionState
+	if state.Kind == "none" then
+		return nil :: any
+	end
+	local s = state :: any
+	local current = if not s.HaveLaneMarkings
 		then "None"
 		elseif state.TextureLaneMarkings then "Textured"
 		else "Parts"
-	local markingStyle = (state :: any).MarkingStyle or "Solid"
-	local isDashed = markingStyle == "Dashed"
-	local showDashControls = current ~= "None" and (isDashed or state.LaneCount >= 3)
 
-	local chips: { [string]: any } = {}
+	local modeChips: { [string]: any } = {}
 	for index, mode in LANE_MARKING_MODES do
-		chips[mode] = e(ChipForToggle, {
+		modeChips[mode] = e(ChipForToggle, {
 			Text = mode,
 			IsCurrent = current == mode,
 			LayoutOrder = index,
@@ -333,92 +448,207 @@ local function LaneMarkingsPanel(props: {
 		})
 	end
 
-	local styleChips: { [string]: any } = {}
-	for index, style in MARKING_STYLES do
-		styleChips[style] = e(ChipForToggle, {
-			Text = style,
-			IsCurrent = markingStyle == style,
+	local zoneChips: { [string]: any } = {}
+	for index, zone in MARKING_ZONES do
+		zoneChips[zone] = e(ChipForToggle, {
+			Text = zone,
+			IsCurrent = activeZone == zone,
 			LayoutOrder = index,
 			OnClick = function()
-				props.SetSegmentAttribute("MarkingStyle", style)
+				setActiveZone(zone)
 			end,
 		})
 	end
+
+	local prefix = activeZone
+	local zoneStyle = (s[prefix .. "MarkStyle"] :: string?) or "Solid"
+	local zoneColor = (s[prefix .. "MarkColor"] :: Color3?) or Color3.fromRGB(220, 220, 218)
+	local zoneMaterial = (s[prefix .. "MarkMaterial"] :: Enum.Material?) or Enum.Material.Sand
+	local zoneLines = (s[prefix .. "MarkLines"] :: number?) or 1
+	local zoneWidth = (s[prefix .. "MarkWidth"] :: number?) or 0.8
+	local zoneLength = (s[prefix .. "MarkLength"] :: number?) or 8
+	local zoneGap = (s[prefix .. "MarkGap"] :: number?) or 10
+
+	local styleChips: { [string]: any } = {}
+	for index, st in ZONE_STYLES do
+		styleChips[st] = e(ChipForToggle, {
+			Text = st,
+			IsCurrent = zoneStyle == st,
+			LayoutOrder = index,
+			OnClick = function()
+				props.SetSegmentAttribute(prefix .. "MarkStyle", st)
+			end,
+		})
+	end
+
+	local showZone = current ~= "None"
+	local zoneEnabled = showZone and zoneStyle ~= "Off"
+	local isDashed = zoneEnabled and zoneStyle == "Dashed"
 
 	return e(SubPanel, {
 		Title = "Road Markings",
 		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
-		Chips = e(HelpGui.WithHelpIcon, {
+		ModeChips = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
 				HelpRichText = "\u{2022} <b>None</b> hides all road markings."
-					.. "\n\u{2022} <b>Parts</b> draws clean colored paint strips."
-					.. "\n\u{2022} <b>Textured</b> applies weathered road paint texture on top of every solid or dashed marking.",
+					.. "\n\u{2022} <b>Parts</b> renders colored strips with your chosen Material (e.g. SmoothPlastic, Neon, Sand)."
+					.. "\n\u{2022} <b>Textured</b> applies weathered road paint texture on top.",
 			}),
 			LayoutOrder = 1,
-			Subject = e(SegmentedTrack, { Children = chips }),
+			Subject = e(SegmentedTrack, { Children = modeChips }),
 		}),
-		StyleLabel = if current ~= "None"
-			then e(FieldSubLabel, { Text = "Pattern Style", LayoutOrder = 2 })
+		ZoneLabel = if showZone
+			then e(FieldSubLabel, { Text = "Marker Zone (Center / Side / Edge)", LayoutOrder = 2 })
 			else nil,
-		StyleRow = if current ~= "None"
+		ZoneTabs = if showZone
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "\u{2022} <b>Solid</b>: standard continuous center/edge markings."
-						.. "\n\u{2022} <b>Dashed</b>: dashed center & lane divider markings (works on 1-lane, 2-lane, and multi-lane roads).",
+					HelpRichText = "\u{2022} <b>Center</b>: center road line."
+						.. "\n\u{2022} <b>Side</b>: lane dividers between traffic lanes (active when Traffic Lanes >= 3)."
+						.. "\n\u{2022} <b>Edge</b>: outer shoulder lines near the side path / curb.",
 				}),
 				LayoutOrder = 3,
-				Subject = e(SegmentedTrack, { Children = styleChips }),
+				Subject = e(SegmentedTrack, { Children = zoneChips }),
 			})
 			else nil,
-		DashLengthInput = if showDashControls
+		SideHint = if showZone and activeZone == "Side" and state.LaneCount <= 2
+			then e("TextLabel", {
+				Size = UDim2.new(1, 0, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				BackgroundTransparency = 1,
+				TextColor3 = Colors.ACCENT_AMBER,
+				Text = "Active when Traffic Lanes >= 3 (splits multiple lanes).",
+				TextWrapped = true,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				Font = Enum.Font.GothamMedium,
+				TextSize = 11,
+				LayoutOrder = 4,
+			})
+			else nil,
+		StyleLabel = if showZone
+			then e(FieldSubLabel, { Text = activeZone .. " Style", LayoutOrder = 5 })
+			else nil,
+		StyleRow = if showZone
+			then e(SegmentedTrack, { Children = styleChips, LayoutOrder = 6 })
+			else nil,
+		LinesInput = if zoneEnabled
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "Length of each painted dash segment in studs (panjang tiap garis putus).",
+					HelpRichText = "Number of parallel lines in this zone (1 = single, 2 = double, 3..10 = multi-line).",
 				}),
-				LayoutOrder = 4,
+				LayoutOrder = 7,
+				Subject = e(NumberInput, {
+					Label = "Lines",
+					Value = zoneLines,
+					ValueEntered = function(value: number): number?
+						local cnt = math.clamp(math.round(value), 1, 10)
+						props.SetSegmentAttribute(prefix .. "MarkLines", cnt)
+						return cnt
+					end,
+				}),
+			})
+			else nil,
+		WidthInput = if zoneEnabled
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Width of each painted line in studs.",
+				}),
+				LayoutOrder = 8,
+				Subject = e(NumberInput, {
+					Label = "Line Width",
+					Unit = "st",
+					Value = zoneWidth,
+					ValueEntered = function(value: number): number?
+						local w = math.clamp(value, 0.1, 8)
+						props.SetSegmentAttribute(prefix .. "MarkWidth", w)
+						return w
+					end,
+				}),
+			})
+			else nil,
+		LengthInput = if isDashed
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Length of each dash segment in studs.",
+				}),
+				LayoutOrder = 9,
 				Subject = e(NumberInput, {
 					Label = "Dash Length",
 					Unit = "st",
-					Value = (state :: any).DashLength,
+					Value = zoneLength,
 					ValueEntered = function(value: number): number?
-						local len = math.clamp(value, 1, 100)
-						props.SetSegmentAttribute("DashLength", len)
+						local len = math.clamp(value, 0.5, 120)
+						props.SetSegmentAttribute(prefix .. "MarkLength", len)
 						return len
 					end,
 				}),
 			})
 			else nil,
-		DashGapInput = if showDashControls
+		GapInput = if isDashed
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "Empty distance between consecutive dashes in studs (jarak antar marka putus-putus).",
+					HelpRichText = "Empty gap between consecutive dashes in studs.",
 				}),
-				LayoutOrder = 5,
+				LayoutOrder = 10,
 				Subject = e(NumberInput, {
 					Label = "Dash Gap",
 					Unit = "st",
-					Value = (state :: any).DashGap,
+					Value = zoneGap,
 					ValueEntered = function(value: number): number?
-						local gap = math.clamp(value, 1, 200)
-						props.SetSegmentAttribute("DashGap", gap)
-						return gap
+						local g = math.clamp(value, 0.5, 240)
+						props.SetSegmentAttribute(prefix .. "MarkGap", g)
+						return g
 					end,
 				}),
 			})
 			else nil,
-		DashEdgesToggle = if current ~= "None" and isDashed
+		EdgeOffsetInput = if zoneEnabled and activeZone == "Edge"
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "When enabled, outer left/right edge lines also become dashed instead of solid.",
+					HelpRichText = "Distance from the side path / curb face to the outer edge of this line (0 = flush against the curb).",
 				}),
-				LayoutOrder = 6,
-				Subject = e(Checkbox, {
-					Label = "Dash Edge Lines",
-					Checked = (state :: any).DashEdgeLines == true,
-					Changed = function(checked: boolean)
-						props.SetSegmentAttribute("DashEdgeLines", checked)
+				LayoutOrder = 11,
+				Subject = e(NumberInput, {
+					Label = "Curb Gap",
+					Unit = "st",
+					Value = (s.EdgeMarkOffset :: number?) or 2.2,
+					ValueEntered = function(value: number): number?
+						local off = math.clamp(value, 0, 30)
+						props.SetSegmentAttribute("EdgeMarkOffset", off)
+						return off
+					end,
+				}),
+			})
+			else nil,
+		ColorPicker = if zoneEnabled
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Color of the " .. activeZone .. " marking (Hex, RGB, or quick swatches).",
+				}),
+				LayoutOrder = 12,
+				Subject = e(ColorInput, {
+					Label = "Color",
+					Value = zoneColor,
+					Swatches = MARKING_SWATCHES,
+					ValueChanged = function(c: Color3)
+						props.SetSegmentAttribute(prefix .. "MarkColor", c)
+					end,
+				}),
+			})
+			else nil,
+		MaterialPicker = if zoneEnabled
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Material of the " .. activeZone .. " marking (best visible in Parts mode, e.g. SmoothPlastic, Neon, Sand).",
+				}),
+				LayoutOrder = 13,
+				Subject = e(MaterialInput, {
+					Label = "Material",
+					Value = zoneMaterial,
+					ValueChanged = function(mat: Enum.Material)
+						props.SetSegmentAttribute(prefix .. "MarkMaterial", mat)
 					end,
 				}),
 			})
@@ -427,6 +657,7 @@ local function LaneMarkingsPanel(props: {
 end
 
 local SIDE_MODES = { "Both", "Left", "Right" }
+local CURB_STYLES = { "Off", "Solid", "Striped" }
 local GUARDRAIL_MODES = { "None", "Left", "Right", "Both" }
 local PROP_MODES = {
 	{ Id = "None", Label = "None" },
@@ -464,7 +695,7 @@ local function SizingPanel(props: {
 	}, {
 		LaneCountInput = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Number of traffic lanes on this road (1 = single-lane road, 2 = 2-lane two-way road, 4 = 4-lane highway). Endpoints stay in place.",
+				HelpRichText = "Number of traffic lanes on this road (1 = single-lane, 2 = two-way, 4+ = multi-lane). Endpoints stay in place.",
 			}),
 			LayoutOrder = 1,
 			Subject = e(NumberInput, {
@@ -479,7 +710,7 @@ local function SizingPanel(props: {
 		}),
 		LaneWidthInput = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Width of each traffic lane in studs (lebar tiap 1 jalur). Endpoints stay in place.",
+				HelpRichText = "Width of each traffic lane in studs.",
 			}),
 			LayoutOrder = 2,
 			Subject = e(NumberInput, {
@@ -497,7 +728,7 @@ local function SizingPanel(props: {
 		}),
 		RoadThicknessInput = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Downward solid thickness (-Y) of the road and side paths in studs, without shifting the top driving surface.",
+				HelpRichText = "Downward solid thickness (-Y) of the road and side paths in studs.",
 			}),
 			LayoutOrder = 3,
 			Subject = e(NumberInput, {
@@ -513,7 +744,7 @@ local function SizingPanel(props: {
 		}),
 		SidewalkWidthInput = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Width of the raised side path / sidewalk on each side, in studs. Zero removes side paths entirely.",
+				HelpRichText = "Width of the raised side path / sidewalk on each side, in studs. Zero removes side paths.",
 			}),
 			LayoutOrder = 4,
 			Subject = e(NumberInput, {
@@ -529,7 +760,7 @@ local function SizingPanel(props: {
 		}),
 		SidewalkHeightInput = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Raised curb height of the side path above the road surface (its bottom stays solid down to Road Thickness).",
+				HelpRichText = "Raised curb height of the side path above the road surface.",
 			}),
 			LayoutOrder = 5,
 			Subject = e(NumberInput, {
@@ -558,7 +789,7 @@ local function SizingPanel(props: {
 		CornerRadiusInput = if isIntersection
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "The corner curve radius, controlled through the bounding box size beyond what the roads' widths require.",
+					HelpRichText = "The corner curve radius of the intersection.",
 				}),
 				LayoutOrder = 8,
 				Subject = e(NumberInput, {
@@ -589,6 +820,119 @@ local function SizingPanel(props: {
 						return width
 					end,
 				}),
+			})
+			else nil,
+	})
+end
+
+-- Kartu Kanstin / Curb Trotoar (muncul saat Side Path Width > 0)
+local function SidewalkCurbPanel(props: {
+	SelectionState: createRoadSession.SelectionState,
+	SetSegmentAttribute: (name: string, value: any) -> (),
+	LayoutOrder: number?,
+})
+	local state = props.SelectionState
+	if state.Kind == "none" or state.SidewalkWidth <= 0 then
+		return nil :: any
+	end
+	local s = state :: any
+	local curbStyle = (s.CurbStyle :: string?) or "Off"
+	local active = curbStyle ~= "Off"
+	local striped = curbStyle == "Striped"
+
+	local curbChips: { [string]: any } = {}
+	for idx, mode in CURB_STYLES do
+		curbChips[mode] = e(ChipForToggle, {
+			Text = mode,
+			IsCurrent = curbStyle == mode,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.SetSegmentAttribute("CurbStyle", mode)
+			end,
+		})
+	end
+
+	return e(SubPanel, {
+		Title = "Side Path Curb",
+		Padding = UDim.new(0, 6),
+		LayoutOrder = props.LayoutOrder,
+	}, {
+		StyleLabel = e(FieldSubLabel, { Text = "Curb / Kanstin Style", LayoutOrder = 1 }),
+		StyleRow = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "\u{2022} <b>Off</b>: plain sidewalk edge."
+					.. "\n\u{2022} <b>Solid</b>: single-color curb border along the sidewalk."
+					.. "\n\u{2022} <b>Striped</b>: alternating 2-color curb blocks (e.g. Black & White or Yellow & Black).",
+			}),
+			LayoutOrder = 2,
+			Subject = e(SegmentedTrack, { Children = curbChips }),
+		}),
+		CurbWidth = if active
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Width of the painted curb border along the inner edge of the side path.",
+				}),
+				LayoutOrder = 3,
+				Subject = e(NumberInput, {
+					Label = "Curb Width",
+					Unit = "st",
+					Value = (s.CurbWidth :: number?) or 0.9,
+					ValueEntered = function(value: number): number?
+						local w = math.clamp(value, 0.2, 4)
+						props.SetSegmentAttribute("CurbWidth", w)
+						return w
+					end,
+				}),
+			})
+			else nil,
+		StripeLen = if striped
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Length of each alternating curb block in studs.",
+				}),
+				LayoutOrder = 4,
+				Subject = e(NumberInput, {
+					Label = "Block Length",
+					Unit = "st",
+					Value = (s.CurbStripeLength :: number?) or 4,
+					ValueEntered = function(value: number): number?
+						local len = math.clamp(value, 1, 40)
+						props.SetSegmentAttribute("CurbStripeLength", len)
+						return len
+					end,
+				}),
+			})
+			else nil,
+		Color1 = if active
+			then e(ColorInput, {
+				Label = if striped then "Color 1" else "Curb Color",
+				Value = s.CurbColor1,
+				Swatches = MARKING_SWATCHES,
+				LayoutOrder = 5,
+				ValueChanged = function(c: Color3)
+					props.SetSegmentAttribute("CurbColor1", c)
+				end,
+			})
+			else nil,
+		Color2 = if striped
+			then e(ColorInput, {
+				Label = "Color 2",
+				Value = s.CurbColor2,
+				Swatches = MARKING_SWATCHES,
+				LayoutOrder = 6,
+				ValueChanged = function(c: Color3)
+					props.SetSegmentAttribute("CurbColor2", c)
+				end,
+			})
+			else nil,
+		CurbMat = if active
+			then e(MaterialInput, {
+				Label = "Curb Material",
+				Value = s.CurbMaterial,
+				LayoutOrder = 7,
+				ValueChanged = function(mat: Enum.Material)
+					props.SetSegmentAttribute("CurbMaterial", mat)
+				end,
 			})
 			else nil,
 	})
@@ -699,7 +1043,6 @@ local function ToolsPanel(props: {
 			Disabled = false,
 			Color = Colors.SURFACE_BUTTON,
 			HoverColor = Colors.SURFACE_BUTTON_HOVER,
-			BorderColor = Colors.BORDER_INPUT,
 			LayoutOrder = 2,
 			OnClick = function()
 				props.CarveFillTerrain(not hasSel)
@@ -819,7 +1162,6 @@ local function AddPanel(props: {
 					Disabled = false,
 					Color = Colors.SURFACE_BUTTON,
 					HoverColor = Colors.SURFACE_BUTTON_HOVER,
-					BorderColor = Colors.BORDER_INPUT,
 					OnClick = function()
 						props.AddIntersection(false)
 					end,
@@ -837,7 +1179,6 @@ local function AddPanel(props: {
 					Disabled = false,
 					Color = Colors.SURFACE_BUTTON,
 					HoverColor = Colors.SURFACE_BUTTON_HOVER,
-					BorderColor = Colors.BORDER_INPUT,
 					OnClick = function()
 						props.AddIntersection(true)
 					end,
@@ -882,7 +1223,6 @@ local function PresetTile(props: {
 			Thickness = if props.Selected then 2 else 1,
 			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		}),
-		-- Scrim gelap halus di bagian bawah agar nama preset terbaca tegas tanpa outline tebal
 		Scrim = e("Frame", {
 			AnchorPoint = Vector2.new(0, 1),
 			Position = UDim2.fromScale(0, 1),
@@ -959,6 +1299,7 @@ local function PresetsPanel(props: {
 	})
 end
 
+-- Tombol Close simpel 1 warna datar + teks bersih (tanpa stroke)
 local function CloseButton(props: {
 	HandleAction: (string) -> (),
 	LayoutOrder: number?,
@@ -978,7 +1319,6 @@ local function CloseButton(props: {
 			Color = Colors.DANGER_BG,
 			HoverColor = Colors.DANGER_BG_HOVER,
 			TextColor = Colors.DANGER_TEXT,
-			BorderColor = Colors.DANGER_BORDER,
 			Disabled = false,
 			Height = 30,
 			OnClick = function()
@@ -1028,6 +1368,11 @@ local function RoadHelperGui(props: {
 			SetSegmentAttribute = props.SetSegmentAttribute,
 			LayoutOrder = nextOrder(),
 		}),
+		RoadSurfacePanel = e(RoadSurfacePanel, {
+			SelectionState = props.SelectionState,
+			SetSegmentAttribute = props.SetSegmentAttribute,
+			LayoutOrder = nextOrder(),
+		}),
 		LaneMarkingsPanel = e(LaneMarkingsPanel, {
 			SelectionState = props.SelectionState,
 			SetLaneMarkings = props.SetLaneMarkings,
@@ -1037,6 +1382,11 @@ local function RoadHelperGui(props: {
 		SizingPanel = e(SizingPanel, {
 			SelectionState = props.SelectionState,
 			SetSizing = props.SetSizing,
+			SetSegmentAttribute = props.SetSegmentAttribute,
+			LayoutOrder = nextOrder(),
+		}),
+		SidewalkCurbPanel = e(SidewalkCurbPanel, {
+			SelectionState = props.SelectionState,
 			SetSegmentAttribute = props.SetSegmentAttribute,
 			LayoutOrder = nextOrder(),
 		}),

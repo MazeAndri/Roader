@@ -38,11 +38,42 @@ local defaultAttributes = {
 	AdjustShowSnappingHelper = false,
 	TextureLaneMarkings = false,
 	HaveLaneMarkings = true,
-	MarkingStyle = "Solid",
+	MarkingStyle = "Dashed",
 	DashLength = 8,
 	DashGap = 10,
 	DashEdgeLines = false,
+	-- Konfigurasi 3 zona marka independen (Center, Side, Edge)
+	CenterMarkStyle = "Dashed",
+	CenterMarkColor = Color3.fromRGB(244, 205, 47),
+	CenterMarkMaterial = Enum.Material.Sand,
+	CenterMarkLines = 1,
+	CenterMarkWidth = 0.8,
+	CenterMarkLength = 8,
+	CenterMarkGap = 10,
+	SideMarkStyle = "Dashed",
+	SideMarkColor = Color3.fromRGB(220, 220, 218),
+	SideMarkMaterial = Enum.Material.Sand,
+	SideMarkLines = 1,
+	SideMarkWidth = 0.8,
+	SideMarkLength = 8,
+	SideMarkGap = 10,
+	EdgeMarkStyle = "Solid",
+	EdgeMarkColor = Color3.fromRGB(220, 220, 218),
+	EdgeMarkMaterial = Enum.Material.Sand,
+	EdgeMarkLines = 1,
+	EdgeMarkWidth = 0.8,
+	EdgeMarkLength = 8,
+	EdgeMarkGap = 10,
+	EdgeMarkOffset = 2.2,
+	-- Konfigurasi Kanstin / Curb trotoar (1 warna atau belang 2 warna)
+	CurbStyle = "Off",
+	CurbColor1 = Color3.fromRGB(236, 236, 236),
+	CurbColor2 = Color3.fromRGB(34, 36, 42),
+	CurbMaterial = Enum.Material.Concrete,
+	CurbWidth = 0.9,
+	CurbStripeLength = 4,
 	RoadMaterial = Enum.Material.Concrete,
+	SidewalkMaterial = Enum.Material.Concrete,
 	CenterlineColor = Color3.fromRGB(244, 205, 47),
 	LaneMarkingColor = Color3.fromRGB(163, 161, 165),
 	RoadColor = Color3.fromRGB(26, 42, 52),
@@ -139,21 +170,87 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			or gradeStartSlope ~= 0 or gradeEndSlope ~= 0
 			or bankStart ~= 0 or bankEnd ~= 0
 
+		local function resolveMaterial(val: any, fallback: Enum.Material): Enum.Material
+			if typeof(val) == "EnumItem" and val.EnumType == Enum.Material then
+				return val :: Enum.Material
+			elseif type(val) == "string" then
+				local ok, mat = pcall(function()
+					return (Enum.Material :: any)[val]
+				end)
+				if ok and typeof(mat) == "EnumItem" then
+					return mat :: Enum.Material
+				end
+			end
+			return fallback
+		end
+
+		local function readZoneConfig(
+			prefix: string,
+			defaultStyle: string,
+			defaultColor: Color3,
+			defaultLines: number
+		)
+			local style = attributes[prefix .. "MarkStyle"]
+			if type(style) ~= "string" then
+				style = defaultStyle
+			end
+			local col = attributes[prefix .. "MarkColor"]
+			if typeof(col) ~= "Color3" then
+				col = defaultColor
+			end
+			local mat = resolveMaterial(attributes[prefix .. "MarkMaterial"], SAND)
+			local lines = math.clamp(
+				math.round(if type(attributes[prefix .. "MarkLines"]) == "number" then attributes[prefix .. "MarkLines"] else defaultLines),
+				1,
+				10
+			)
+			local lineW = math.clamp(
+				if type(attributes[prefix .. "MarkWidth"]) == "number" then attributes[prefix .. "MarkWidth"] else MARK_WIDTH,
+				0.1,
+				8
+			)
+			local dashLen = math.clamp(
+				if type(attributes[prefix .. "MarkLength"]) == "number" then attributes[prefix .. "MarkLength"] else 8,
+				0.5,
+				120
+			)
+			local dashGap = math.clamp(
+				if type(attributes[prefix .. "MarkGap"]) == "number" then attributes[prefix .. "MarkGap"] else 10,
+				0.5,
+				240
+			)
+			return {
+				style = style,
+				color = col,
+				material = mat,
+				lines = lines,
+				width = lineW,
+				length = dashLen,
+				gap = dashGap,
+			}
+		end
+
 		local roadColor = attributes.RoadColor
 		local sidewalkColor = attributes.SidewalkColor
 		local centerlineColor = attributes.CenterlineColor
 		local laneMarkingColor = attributes.LaneMarkingColor
 		local textureLaneMarkings = attributes.TextureLaneMarkings
 		local haveLaneMarkings = if attributes.HaveLaneMarkings ~= nil then attributes.HaveLaneMarkings else true
-		local markingStyle = if type(attributes.MarkingStyle) == "string" then attributes.MarkingStyle else "Solid"
-		local isDashedStyle = markingStyle == "Dashed"
-		local dashLength = math.clamp(if type(attributes.DashLength) == "number" then attributes.DashLength else 8, 1, 100)
-		local dashGap = math.clamp(if type(attributes.DashGap) == "number" then attributes.DashGap else 10, 1, 200)
-		local dashEdgeLines = isDashedStyle and (attributes.DashEdgeLines == true)
-		local roadMaterial = attributes.RoadMaterial or ROAD_MATERIAL
-		-- Material variants are per-material: the concrete road variant only
-		-- applies while the material is still concrete
+		local centerCfg = readZoneConfig("Center", "Dashed", centerlineColor, 1)
+		local sideCfg = readZoneConfig("Side", "Dashed", laneMarkingColor, 1)
+		local edgeCfg = readZoneConfig("Edge", "Solid", laneMarkingColor, 1)
+
+		local curbStyle = if type(attributes.CurbStyle) == "string" then attributes.CurbStyle else "Off"
+		local curbColor1 = if typeof(attributes.CurbColor1) == "Color3" then attributes.CurbColor1 else Color3.fromRGB(236, 236, 236)
+		local curbColor2 = if typeof(attributes.CurbColor2) == "Color3" then attributes.CurbColor2 else Color3.fromRGB(34, 36, 42)
+		local curbMaterial = resolveMaterial(attributes.CurbMaterial, SIDEWALK_MATERIAL)
+		local curbWidth = math.clamp(if type(attributes.CurbWidth) == "number" then attributes.CurbWidth else 0.9, 0.2, 4)
+		local curbStripeLength = math.clamp(if type(attributes.CurbStripeLength) == "number" then attributes.CurbStripeLength else 4, 1, 40)
+
+		local roadMaterial = resolveMaterial(attributes.RoadMaterial, ROAD_MATERIAL)
+		local sidewalkMaterial = resolveMaterial(attributes.SidewalkMaterial, SIDEWALK_MATERIAL)
 		local roadMaterialVariant = if roadMaterial == ROAD_MATERIAL then ROAD_MATERIAL_VARIANT else ""
+		local sidewalkMaterialVariant = if sidewalkMaterial == SIDEWALK_MATERIAL then SIDEWALK_MATERIAL_VARIANT else ""
 
 		local dirStart = math.rad(attributes.AdjustBlueDir or 0)
 		local dirEnd = math.rad(attributes.AdjustRedDir or 0)
@@ -373,88 +470,63 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		--[[
 			Draw the actual road
 		--]]
-		-- Build a sorted list of every lane marking: its lateral position and color.
-		-- Edge markings are always present; the rest depend on lane count parity & MarkingStyle.
-		local laneMarkings = {
-			{ lat = -edgeLine, color = laneMarkingColor, isDotted = dashEdgeLines },
-			{ lat = edgeLine, color = laneMarkingColor, isDotted = dashEdgeLines },
-		}
-
-		if not isCenterLaneDrawn then
-			-- Even lane count (2, 4, 6, ...): split opposing traffic at center, dotted interior dividers.
-			local half = numLanes / 2
-
-			for i = 1, half - 1 do
+		-- Bangun daftar marka dari 3 zona independen: Center (tengah), Side (pembagi lajur), Edge (ujung dekat trotoar).
+		local laneMarkings = {}
+		local function addBundle(baseLat: number, cfg, skipBoundary: boolean?)
+			if cfg.style == "Off" then
+				return
+			end
+			local n = cfg.lines
+			local w = cfg.width
+			local lineSpacing = math.max(w * 0.75, 0.35)
+			local pitch = w + lineSpacing
+			local isDotted = cfg.style == "Dashed"
+			for k = 1, n do
+				local offset = (k - (n + 1) * 0.5) * pitch
 				table.insert(laneMarkings, {
-					lat = -i * laneWidth,
-					color = laneMarkingColor,
-					isDotted = true,
-				})
-				table.insert(laneMarkings, {
-					lat = i * laneWidth,
-					color = laneMarkingColor,
-					isDotted = true,
+					lat = baseLat + offset,
+					color = cfg.color,
+					material = cfg.material,
+					width = w,
+					isDotted = isDotted,
+					dashLength = cfg.length,
+					dashGap = cfg.gap,
+					skipAsphaltBoundary = skipBoundary,
 				})
 			end
-			if isDashedStyle then
-				-- Mode Dashed: garis tengah tunggal putus-putus di sumbu tengah jalan
-				table.insert(laneMarkings, {
-					lat = 0,
-					color = centerlineColor,
-					isDotted = true,
-					skipAsphaltBoundary = true,
-				})
-			else
-				table.insert(laneMarkings, { lat = -CENTER_OFFSET, color = centerlineColor })
-				table.insert(laneMarkings, { lat = CENTER_OFFSET, color = centerlineColor })
-			end
-		else
-			-- Odd lane count (1, 3, 5, ...)
-			if numLanes == 1 then
-				if isDashedStyle then
-					-- Jalan 1 jalur lebar dengan mode Dashed -> marka tengah putus-putus
-					table.insert(laneMarkings, {
-						lat = 0,
-						color = centerlineColor,
-						isDotted = true,
-						skipAsphaltBoundary = true,
-					})
+		end
+
+		-- 1. Edge Marker (kiri & kanan dekat trotoar; EdgeMarkOffset = 0 berarti mepet pas bibir trotoar)
+		do
+			local edgeN = edgeCfg.lines
+			local edgeW = edgeCfg.width
+			local edgePitch = edgeW + math.max(edgeW * 0.75, 0.35)
+			local edgeBundleHalf = ((edgeN - 1) * edgePitch + edgeW) * 0.5
+			local rawEdgeOffset = if type(attributes.EdgeMarkOffset) == "number" then attributes.EdgeMarkOffset else 2.2
+			local edgeOffset = math.clamp(rawEdgeOffset, 0, math.max(0, roadHalfWidth - edgeBundleHalf - 0.1))
+			local edgeBaseLat = math.max(0.1, roadHalfWidth - edgeOffset - edgeBundleHalf)
+			addBundle(-edgeBaseLat, edgeCfg, true)
+			addBundle(edgeBaseLat, edgeCfg, true)
+		end
+
+		-- 2. Center Marker (sumbu tengah jalan lat = 0)
+		addBundle(0, centerCfg, true)
+
+		-- 3. Side Marker (pembagi antar lajur untuk Traffic Lanes >= 3)
+		if numLanes >= 3 then
+			if not isCenterLaneDrawn then
+				local half = numLanes / 2
+				for i = 1, half - 1 do
+					addBundle(-i * laneWidth, sideCfg, true)
+					addBundle(i * laneWidth, sideCfg, true)
 				end
 			else
 				local markingsOnEachSide = (numLanes - 1) / 2
 				local halfLaneWidth = laneWidth / 2
-
-				for _, sign in { -1, 1 } do
-					for i = 1, markingsOnEachSide do
-						local lat = (halfLaneWidth + (i - 1) * laneWidth) * sign
-						if i == 1 then
-							if isDashedStyle then
-								table.insert(laneMarkings, {
-									lat = lat,
-									color = centerlineColor,
-									isDotted = true,
-								})
-							else
-								table.insert(laneMarkings, {
-									lat = lat - (1 * sign),
-									color = centerlineColor,
-									isDotted = true,
-									dotOffset = 4,
-									skipAsphaltBoundary = true,
-								})
-								table.insert(laneMarkings, {
-									lat = lat,
-									color = centerlineColor,
-								})
-							end
-						else
-							table.insert(laneMarkings, {
-								lat = lat,
-								color = laneMarkingColor,
-								isDotted = true,
-							})
-						end
-					end
+				for i = 1, markingsOnEachSide do
+					local lat = halfLaneWidth + (i - 1) * laneWidth
+					addBundle(-lat, sideCfg, true)
+					addBundle(lat, sideCfg, true)
 				end
 			end
 		end
@@ -545,10 +617,20 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			end
 		end
 
-		-- Side Path / Trotoar kiri & kanan: tebal padat penuh sejajar dasar `roadThickness` (-Y)!
+		-- Hitung panjang busur kumulatif di sumbu tengah sekali saja; dipakai bersama oleh Kanstin/Curb dan Marka!
+		local centerlineArcLength = { [1] = 0 }
+		for i = 1, totalNumSegments do
+			local centreA = sliceCFrames[i] * Vector3.new(0, hRoadTop + 0.05, 0)
+			local centreB = sliceCFrames[i + 1] * Vector3.new(0, hRoadTop + 0.05, 0)
+			centerlineArcLength[i + 1] = centerlineArcLength[i] + (centreB - centreA).Magnitude
+		end
+
+		-- Side Path / Trotoar + Kanstin (Curb) kiri & kanan: tebal padat penuh sejajar dasar `roadThickness` (-Y)!
 		local hasLeftSide = sidewalkWidth > 0.01 and (sidewalkSide == "Both" or sidewalkSide == "Left")
 		local hasRightSide = sidewalkWidth > 0.01 and (sidewalkSide == "Both" or sidewalkSide == "Right")
 		local sideTotalThick = roadThickness + curbHeight
+		local hasCurb = curbStyle ~= "Off" and sidewalkWidth > 0.2
+		local effCurbW = if hasCurb then math.min(curbWidth, sidewalkWidth * 0.6) else 0
 		if sidewalkWidth > 0.01 then
 			for _, sgn in { -1, 1 } do
 				local drawSide = (sgn < 0 and hasLeftSide) or (sgn > 0 and hasRightSide)
@@ -567,20 +649,88 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					end
 					continue
 				end
-				local innerLat = sgn * roadHalfWidth
+				-- Badan trotoar mundur selebar effCurbW agar 0% overlap / 0% Z-fighting dengan kanstin
+				local walkInnerLat = sgn * (roadHalfWidth + effCurbW)
 				local outerLat = sgn * halfWidth
-				for i = 1, totalNumSegments do
-					local fa, fb = sliceCFrames[i], sliceCFrames[i + 1]
-					quad(
-						fa * Vector3.new(innerLat, hSideTop, 0),
-						fa * Vector3.new(outerLat, hSideTop, 0),
-						fb * Vector3.new(outerLat, hSideTop, 0),
-						fb * Vector3.new(innerLat, hSideTop, 0),
-						sidewalkColor,
-						SIDEWALK_MATERIAL,
-						SIDEWALK_MATERIAL_VARIANT,
-						sideTotalThick
-					)
+				if math.abs(outerLat - walkInnerLat) > 0.02 then
+					for i = 1, totalNumSegments do
+						local fa, fb = sliceCFrames[i], sliceCFrames[i + 1]
+						quad(
+							fa * Vector3.new(walkInnerLat, hSideTop, 0),
+							fa * Vector3.new(outerLat, hSideTop, 0),
+							fb * Vector3.new(outerLat, hSideTop, 0),
+							fb * Vector3.new(walkInnerLat, hSideTop, 0),
+							sidewalkColor,
+							sidewalkMaterial,
+							sidewalkMaterialVariant,
+							sideTotalThick
+						)
+					end
+				end
+				-- Bibir Kanstin / Curb (1 warna Solid atau belang 2 warna Striped)
+				if hasCurb then
+					local curbInnerLat = sgn * roadHalfWidth
+					local curbOuterLat = walkInnerLat
+					if curbStyle == "Striped" then
+						local emittedCurb = 0
+						for i = 1, totalNumSegments do
+							parameters:Pause()
+							local fa, fb = sliceCFrames[i], sliceCFrames[i + 1]
+							local s0 = centerlineArcLength[i]
+							local s1 = centerlineArcLength[i + 1]
+							local ds = s1 - s0
+							if ds < 1e-4 then
+								continue
+							end
+							local kStart = math.floor(s0 / curbStripeLength)
+							local kEnd = math.floor(s1 / curbStripeLength)
+							for k = kStart, kEnd do
+								local blkA = math.max(s0, k * curbStripeLength)
+								local blkB = math.min(s1, (k + 1) * curbStripeLength)
+								if blkB - blkA > 0.03 then
+									local u0 = (blkA - s0) / ds
+									local u1 = (blkB - s0) / ds
+									local cfA = fa:Lerp(fb, u0)
+									local cfB = fa:Lerp(fb, u1)
+									local col = if (k % 2 == 0) then curbColor1 else curbColor2
+									quad(
+										cfA * Vector3.new(curbInnerLat, hSideTop, 0),
+										cfA * Vector3.new(curbOuterLat, hSideTop, 0),
+										cfB * Vector3.new(curbOuterLat, hSideTop, 0),
+										cfB * Vector3.new(curbInnerLat, hSideTop, 0),
+										col,
+										curbMaterial,
+										"",
+										sideTotalThick
+									)
+									emittedCurb += 1
+									if emittedCurb >= 450 then
+										break
+									end
+									if emittedCurb % 25 == 0 then
+										parameters:Pause()
+									end
+								end
+							end
+							if emittedCurb >= 450 then
+								break
+							end
+						end
+					else
+						for i = 1, totalNumSegments do
+							local fa, fb = sliceCFrames[i], sliceCFrames[i + 1]
+							quad(
+								fa * Vector3.new(curbInnerLat, hSideTop, 0),
+								fa * Vector3.new(curbOuterLat, hSideTop, 0),
+								fb * Vector3.new(curbOuterLat, hSideTop, 0),
+								fb * Vector3.new(curbInnerLat, hSideTop, 0),
+								curbColor1,
+								curbMaterial,
+								"",
+								sideTotalThick
+							)
+						end
+					end
 				end
 			end
 		end
@@ -678,15 +828,15 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			All dotted markings share this reference so their dot phases stay in sync
 			around curves, where outer lanes would otherwise accumulate more length than inner ones.
 		--]]
-		local centerlineArcLength = { [1] = 0 }
-		for i = 1, totalNumSegments do
-			local centreA = sliceCFrames[i] * Vector3.new(0, hRoadTop + 0.05, 0)
-			local centreB = sliceCFrames[i + 1] * Vector3.new(0, hRoadTop + 0.05, 0)
-			centerlineArcLength[i + 1] = centerlineArcLength[i] + (centreB - centreA).Magnitude
-		end
-
-		local dashPeriod = dashLength + dashGap
-		local function emitMarkingPart(pStart: Vector3, pEnd: Vector3, upVec: Vector3, color: Color3, texOffsetU: number)
+		local function emitMarkingPart(
+			pStart: Vector3,
+			pEnd: Vector3,
+			upVec: Vector3,
+			color: Color3,
+			mat: Enum.Material,
+			markWidth: number,
+			texOffsetU: number
+		)
 			local segLen = (pEnd - pStart).Magnitude
 			if segLen < 0.05 then
 				return
@@ -694,8 +844,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			local part = createPart(
 				"RoadMarking",
 				color,
-				SAND,
-				Vector3.new(segLen, MARK_THICKNESS, MARK_WIDTH),
+				mat,
+				Vector3.new(segLen, MARK_THICKNESS, markWidth),
 				CFrame.lookAt((pStart + pEnd) * 0.5, pEnd, upVec) * CFrame.Angles(0, -math.pi / 2, 0)
 			) :: BasePart
 			part.CanCollide = false
@@ -705,7 +855,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				texture.Color3 = color
 				texture.ColorMap = "rbxassetid://127451784449848"
 				texture.StudsPerTileU = 21.4
-				texture.StudsPerTileV = MARK_WIDTH
+				texture.StudsPerTileV = markWidth
 				texture.OffsetStudsU = texOffsetU % 21.4
 				texture.Parent = part
 				part.Transparency = 1
@@ -713,19 +863,22 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			part.Parent = targetContainer
 		end
 
-		-- HaveLaneMarkings = false skips painting entirely (the markings
-		-- still shape the asphalt strip boundaries above)
+		-- HaveLaneMarkings = false skips painting entirely
 		local drawnMarkings = if haveLaneMarkings then laneMarkings else {}
 		for _, marking in drawnMarkings do
 			local color = marking.color
+			local mat = marking.material or SAND
+			local markW = marking.width or MARK_WIDTH
 			local lat = marking.lat
 			local isDotted = marking.isDotted == true
 			local dotOffset = marking.dotOffset or 0
+			local mDashLen = marking.dashLength or 8
+			local mDashGap = marking.dashGap or 10
+			local mPeriod = mDashLen + mDashGap
 
 			if isDotted then
-				-- Pecah setiap slice menjadi potongan marka putus-putus sesuai DashLength & DashGap
-				-- berbasis panjang busur sumbu tengah agar sinkron di tikungan.
-				local phaseShift = dotOffset - dashGap * 0.5
+				-- Pecah setiap slice sesuai DashLength & DashGap khusus milik zona ini
+				local phaseShift = dotOffset - mDashGap * 0.5
 				local emitted = 0
 				for i = 1, totalNumSegments do
 					parameters:Pause()
@@ -741,11 +894,11 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 
 					local a = s0 + phaseShift
 					local b = s1 + phaseShift
-					local kStart = math.floor(a / dashPeriod)
-					local kEnd = math.floor(b / dashPeriod)
+					local kStart = math.floor(a / mPeriod)
+					local kEnd = math.floor(b / mPeriod)
 					for k = kStart, kEnd do
-						local dashStart = k * dashPeriod
-						local dashEnd = dashStart + dashLength
+						local dashStart = k * mPeriod
+						local dashEnd = dashStart + mDashLen
 						local clipA = math.max(a, dashStart)
 						local clipB = math.min(b, dashEnd)
 						if clipB - clipA > 0.05 then
@@ -766,6 +919,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 									dB + dirUnit * padEnd,
 									upVec,
 									color,
+									mat,
+									markW,
 									clipA - dashStart
 								)
 								emitted += 1
@@ -797,6 +952,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						pb + dirUnit * 0.025,
 						sliceCFrames[i].UpVector,
 						color,
+						mat,
+						markW,
 						centerlineArcLength[i]
 					)
 				end
