@@ -7,6 +7,7 @@ Plugin `.rbxmx` yang 100% valid, lalu menyalinnya otomatis ke folder Plugins lok
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import shutil
@@ -84,6 +85,30 @@ def build_from_model_json(path: Path, name: str, indent: str) -> str:
     return render_item(cls, name, props_xml, [], indent)
 
 
+def build_from_csv(path: Path, name: str, indent: str) -> str:
+    # Konversi file .csv menjadi Roblox LocalizationTable (format Contents JSON resmi Rojo/Roblox)
+    entries = []
+    with path.open("r", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            if not row:
+                continue
+            values = {}
+            for k, v in row.items():
+                if k and k not in ("Key", "Context", "Example", "Source") and v:
+                    values[k] = v
+            entries.append({
+                "key": row.get("Key") or "",
+                "context": row.get("Context") or "",
+                "example": row.get("Example") or "",
+                "source": row.get("Source") or "",
+                "values": values,
+            })
+    contents_json = json.dumps(entries, ensure_ascii=False)
+    props_xml = [f'<string name="Contents">{xml_escape(contents_json)}</string>']
+    return render_item("LocalizationTable", name, props_xml, [], indent)
+
+
 def build_from_file(path: Path, override_name: str | None, indent: str) -> str | None:
     fname = path.name
     if is_ignored_file(fname):
@@ -91,6 +116,9 @@ def build_from_file(path: Path, override_name: str | None, indent: str) -> str |
     if fname.endswith(".model.json"):
         inst_name = override_name or fname[: -len(".model.json")]
         return build_from_model_json(path, inst_name, indent)
+    if fname.endswith(".csv"):
+        inst_name = override_name or fname[: -len(".csv")]
+        return build_from_csv(path, inst_name, indent)
     info = script_class_and_name(fname)
     if not info:
         return None
