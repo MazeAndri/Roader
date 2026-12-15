@@ -4,7 +4,7 @@ local Signal = require(script.Parent.Packages.Signal)
 -- Use the toolbar combiner?
 local COMBINE_TOOLBAR = false
 
-local RIBBON_ICON = "rbxassetid://130046325660251"
+local RIBBON_ICON = "rbxassetid://128255423946315"
 local TOOLTIP = "Activate Roader — Procedural Road, Bridge, Solid Thickness & Sidewalk Builder."
 
 local setButtonActive: (active: boolean) -> () = nil
