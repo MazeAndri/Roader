@@ -142,7 +142,6 @@ export type SelectionState = {
 	BridgePillarWidth: number,
 	BridgePillarSpacing: number,
 	BridgePillarHeight: number,
-	BridgeHasSnappedPillars: boolean,
 	BridgePillarColor: Color3,
 	BridgePillarMaterial: Enum.Material,
 }
@@ -216,7 +215,7 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so RoadHelper works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "2.8.2"
+local ROADER_GEN_VERSION = "2.8.3"
 
 -- Memastikan ProceduralModel memakai generator Roader v2.4 (3 zona marka Center/Side/Edge, Kanstin/Curb belang 2 warna, Trotoar Marker + Nat Beton, serta Road/Sidewalk Color & Material).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
@@ -2218,10 +2217,6 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			BridgePillarWidth = (m:GetAttribute("BridgePillarWidth") :: number?) or 4.5,
 			BridgePillarSpacing = (m:GetAttribute("BridgePillarSpacing") :: number?) or 48,
 			BridgePillarHeight = (m:GetAttribute("BridgePillarHeight") :: number?) or 30,
-			BridgeHasSnappedPillars = (function()
-				local raw = m:GetAttribute("BridgePillarHeights")
-				return type(raw) == "string" and raw ~= ""
-			end)(),
 			BridgePillarColor = readCol("BridgePillarColor", Color3.fromRGB(156, 163, 175)),
 			BridgePillarMaterial = readMat("BridgePillarMaterial", Enum.Material.Concrete),
 		} :: any
@@ -2762,65 +2757,6 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		updateDragger()
 		changeSignal:Fire()
 		return normalized
-	end
-
-	-- Raycast koordinat dunia setiap posisi pilar BridgeRoad ke Terrain (prioritas 1) atau Baseplate/lantai
-	-- non-jalan, lalu simpan kedalaman masing-masing ke atribut BridgePillarHeights agar pilar pas menyentuh lembah/sungai!
-	function session.SnapBridgePillars()
-		local selected = getSelectedEndpoint()
-		if not selected or selected.Segment.Kind ~= "Bridge" then
-			return
-		end
-		local model = selected.Segment.Model
-		local length = math.max(selected.Segment.Size.Z, RoadMath.MIN_BRIDGE_LENGTH)
-		local spacing = (model:GetAttribute("BridgePillarSpacing") :: number?) or 48
-		local fallbackH = math.clamp((model:GetAttribute("BridgePillarHeight") :: number?) or 30, 2, 300)
-		local pillarZs = RoadMath.bridgePillarLocalZs(length, spacing)
-		local pivot = model:GetPivot()
-		local allRoads = collectAllRoadModels()
-
-		local tParams = RaycastParams.new()
-		tParams.FilterType = Enum.RaycastFilterType.Include
-		tParams.FilterDescendantsInstances = { workspace.Terrain }
-
-		local fParams = RaycastParams.new()
-		fParams.FilterType = Enum.RaycastFilterType.Exclude
-		fParams.FilterDescendantsInstances = allRoads
-
-		local heightsStr: { string } = {}
-		local hitAny = false
-		for _, pz in pillarZs do
-			local worldDeckBottom = pivot * Vector3.new(0, 0, pz)
-			local origin = worldDeckBottom + Vector3.new(0, 1, 0)
-			local rayDir = Vector3.new(0, -320, 0)
-			local hit = workspace:Raycast(origin, rayDir, tParams)
-			if not hit then
-				hit = workspace:Raycast(origin, rayDir, fParams)
-			end
-			if hit then
-				hitAny = true
-				-- Tambah 0.5 stud agar tapak pondasi (footing) tertanam mantap di tanah miring tanpa celah melayang
-				local depth = math.clamp((worldDeckBottom.Y - hit.Position.Y) + 0.5, 2, 300)
-				table.insert(heightsStr, string.format("%.2f", depth))
-			else
-				table.insert(heightsStr, string.format("%.2f", fallbackH))
-			end
-		end
-
-		if not hitAny then
-			warn("Roader: No terrain or ground found below bridge pillars.")
-			return
-		end
-
-		beginRecording("Snap Bridge Pillars")
-		ensureRoaderGenerator(model, "Bridge")
-		model:SetAttribute("BridgePillarHeights", table.concat(heightsStr, ","))
-		pcall(function()
-			(model :: any):ForceGeneration()
-		end)
-		finishRecording()
-		updateDragger()
-		changeSignal:Fire()
 	end
 
 	-- Helper bersama untuk SnapStraight & LevelSegment: menggeser satu ujung segmen

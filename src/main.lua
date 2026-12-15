@@ -101,11 +101,6 @@ return function(plugin: Plugin, panel: DockWidgetPluginGui, buttonClicked: Signa
 					end
 					return degrees
 				end,
-				SnapBridgePillars = function()
-					if session then
-						session.SnapBridgePillars()
-					end
-				end,
 				SnapStraight = function()
 					if session then
 						session.SnapStraight()

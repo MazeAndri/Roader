@@ -503,11 +503,10 @@ local BRIDGE_PILLAR_STYLES = {
 }
 local BRIDGE_PILLAR_SHAPES = { "Round", "Square" }
 
--- Kartu konfigurasi struktur khusus BridgeRoad (4 gaya jembatan, railing, & pilar + Snap Pillars to Ground)
+-- Kartu konfigurasi struktur khusus BridgeRoad (4 gaya jembatan, railing, & pilar)
 local function BridgePanel(props: {
 	SelectionState: createRoadSession.SelectionState,
 	SetSegmentAttribute: (name: string, value: any) -> (),
-	SnapBridgePillars: () -> (),
 	LayoutOrder: number?,
 })
 	local state = props.SelectionState
@@ -717,7 +716,7 @@ local function BridgePanel(props: {
 		PillarHeight = if hasPillars
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "Uniform downward height of support pillars from the bottom of the bridge deck. Or click Snap Pillars to Ground below for uneven valleys.",
+					HelpRichText = "Downward height of support pillars from the bottom of the bridge deck in studs (2 to 300).",
 				}),
 				LayoutOrder = nextOrder(),
 				Subject = e(NumberInput, {
@@ -760,22 +759,6 @@ local function BridgePanel(props: {
 					ValueChanged = function(mat: Enum.Material)
 						props.SetSegmentAttribute("BridgePillarMaterial", mat)
 					end,
-				}),
-			})
-			else nil,
-		SnapPillarsBtn = if hasPillars
-			then e(HelpGui.WithHelpIcon, {
-				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "Raycasts each individual pillar straight down to Terrain or Baseplate so every pillar touches uneven valleys or riverbeds accurately.",
-				}),
-				LayoutOrder = nextOrder(),
-				Subject = e(OperationButton, {
-					Text = if s.BridgeHasSnappedPillars then "Re-Snap Pillars to Ground" else "Snap Pillars to Ground",
-					Height = 26,
-					Disabled = false,
-					Color = Colors.ACCENT_BLUE,
-					HoverColor = Colors.ACCENT_BLUE_HOVER,
-					OnClick = props.SnapBridgePillars,
 				}),
 			})
 			else nil,
@@ -2039,7 +2022,6 @@ local function RoadHelperGui(props: {
 	SetNodePositionAxis: (axis: "X" | "Y" | "Z", value: number) -> number?,
 	SetBridgeLength: (length: number) -> number?,
 	SetBridgeHeading: (degrees: number) -> number?,
-	SnapBridgePillars: () -> (),
 	SnapStraight: () -> (),
 	LevelSegment: () -> (),
 	SetBlend: (value: boolean) -> (),
@@ -2090,7 +2072,6 @@ local function RoadHelperGui(props: {
 		BridgePanel = e(BridgePanel, {
 			SelectionState = props.SelectionState,
 			SetSegmentAttribute = props.SetSegmentAttribute,
-			SnapBridgePillars = props.SnapBridgePillars,
 			LayoutOrder = nextOrder(),
 		}),
 		RoadSurfacePanel = e(RoadSurfacePanel, {

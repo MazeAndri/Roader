@@ -1271,7 +1271,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					end
 
 				elseif pillarStyle == "Arch" then
-					-- Gaya Arch Viaduct: pilar pejal + pelat impost + tapak pondasi; lengkungan arch antar pilar dibangun sesudah loop pilar
+					-- Gaya Arch Viaduct: pilar pejal + pelat impost tepat di ySpring + tapak pondasi;
+					-- lengkungan arch mulus antar pilar & sayap ujung dibangun sesudah loop pilar
 					local pierThick = math.clamp(pillarWidth, 2.0, math.min(pillarSpacing * 0.42, 18))
 					local archW = math.max(width - 1.2, 4)
 					local footH = math.min(2.2, avail * 0.18)
@@ -1285,22 +1286,6 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						CFrame.new(0, yBot + footH + shaftH * 0.5, pz)
 					)
 					shaft.Parent = targetContainer
-
-					-- Pelat pinggang/impost dekoratif di tempat lengkungan bertemu badan pilar
-					local impostH = math.min(0.9, shaftH * 0.12)
-					local estSpan = if #pillarZs > 1 then math.abs(pillarZs[2] - pillarZs[1]) - pierThick else math.max(length * 0.5, 16)
-					local archRiseEst = math.clamp(estSpan * 0.34, 2.5, math.max(2.5, shaftH * 0.72))
-					local ySpring = yTop - archRiseEst
-					if ySpring > yBot + footH + 1.2 and impostH > 0.25 then
-						local impost = createPart(
-							"BridgeArchImpost",
-							footingColor,
-							pillarMat,
-							Vector3.new(archW + 1.0, impostH, pierThick + 1.1),
-							CFrame.new(0, ySpring, pz)
-						)
-						impost.Parent = targetContainer
-					end
 
 					local foot = createPart(
 						"BridgePillarFooting",
@@ -1400,25 +1385,78 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				end
 			end
 
-			-- Lengkungan Arch bawah dek (spandrel solid + kurva bawah mulus memakai WedgePart terbalik + list tepi arch)
+			-- Lengkungan Arch bawah dek (spandrel solid + kurva halus 28..36 segmen + list busur mitered tanpa takikan!)
 			if pillarStyle == "Arch" then
 				local pierThick = math.clamp(pillarWidth, 2.0, math.min(pillarSpacing * 0.42, 18))
 				local halfPierT = pierThick * 0.5
 				local archW = math.max(width - 1.2, 4)
 				local yCrown = bottom - girderDepth
 				local archTrimColor = pillarColor:Lerp(Color3.fromRGB(235, 238, 242), 0.16)
+				local ringDepth = 0.36
+				local ringH = 0.62
 
-				-- Helper menggambar 1 ruas spandrel melengkung dari daftar titik (z, y) berurutan (z naik monoton)
+				-- Hitung 1 tinggi springline bersama per-pilar agar lengkungan penuh, sayap ujung, & pelat impost bertemu 0.000 st!
+				local bayClearSpan = if #pillarZs > 1
+					then math.max(math.abs(pillarZs[2] - pillarZs[1]) - pierThick, 2.0)
+					else math.max(length * 0.5 - pierThick, 8.0)
+				local minAvailAll = math.huge
+				for idx = 1, #pillarZs do
+					local av = math.max(pillarHeightAtIndex(idx) - girderDepth - 2.6, 2.0)
+					if av < minAvailAll then
+						minAvailAll = av
+					end
+				end
+				if minAvailAll == math.huge then
+					minAvailAll = math.max(pillarHeight - girderDepth - 2.6, 2.0)
+				end
+				local sharedRise = math.clamp(bayClearSpan * 0.34, 2.0, math.max(minAvailAll * 0.68, 2.0))
+				local sharedCrownT = math.min(1.5, sharedRise * 0.24)
+				local sharedEffRise = math.max(sharedRise - sharedCrownT, 1.2)
+				local sharedYSpring = yCrown - sharedCrownT - sharedEffRise
+
+				-- Pasang pelat impost tepat dengan sisi ATAS menyentuh sharedYSpring (0% celah dengan pangkal lengkungan!)
+				for idx, pz in pillarZs do
+					local nearTower = false
+					for _, tz in towerZs do
+						if math.abs(pz - tz) < 12 then
+							nearTower = true
+							break
+						end
+					end
+					if nearTower then
+						continue
+					end
+					local pH = pillarHeightAtIndex(idx)
+					local avail = (bottom - girderDepth) - (bottom - pH)
+					local footH = math.min(2.2, avail * 0.18)
+					local impostH = math.min(0.95, math.max(avail * 0.06, 0.45))
+					if sharedYSpring - impostH > (bottom - pH) + footH + 0.4 then
+						local impost = createPart(
+							"BridgeArchImpost",
+							footingColor,
+							pillarMat,
+							Vector3.new(archW + 1.0, impostH, pierThick + 1.0),
+							CFrame.new(0, sharedYSpring + 0.08 - impostH * 0.5, pz)
+						)
+						impost.Parent = targetContainer
+					end
+				end
+
+				-- Helper menggambar 1 ruas spandrel + list busur yang bergeser ke arah spandrel (0% bibir menggantung, 0% takikan!)
 				local function emitArchVaultFromPoints(ptsZ: { number }, ptsY: { number }, drawTrim: boolean)
 					local segCount = #ptsZ - 1
 					if segCount < 1 then
 						return
 					end
+					local segNormZ: { number } = {}
+					local segNormY: { number } = {}
+
 					for s = 1, segCount do
 						local z0 = ptsZ[s]
 						local z1 = ptsZ[s + 1]
 						local dz = z1 - z0
 						if dz < 0.02 then
+							segNormZ[s], segNormY[s] = 0, 1
 							continue
 						end
 						local y0 = ptsY[s]
@@ -1428,8 +1466,13 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						local dy = yHigh - yLow
 						local zMid = (z0 + z1) * 0.5
 
+						local segLen = math.sqrt(dz * dz + (y1 - y0) * (y1 - y0))
+						-- Normal mengarah KE ATAS (ke dalam dinding spandrel) tegak lurus segmen (z0,y0)->(z1,y1)
+						local nz = -(y1 - y0) / math.max(segLen, 1e-4)
+						local ny = dz / math.max(segLen, 1e-4)
+						segNormZ[s], segNormY[s] = nz, ny
+
 						if dy >= 0.05 then
-							-- Blok spandrel persegi atas (yHigh .. yCrown)
 							local hRect = yCrown - yHigh
 							if hRect > 0.02 then
 								local rect = createPart(
@@ -1441,7 +1484,6 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 								)
 								rect.Parent = targetContainer
 							end
-							-- WedgePart terbalik di sisi bawah: atap datar di yHigh, bidang miring menghadap ke rongga lengkungan
 							local w = Instance.new("WedgePart")
 							w.Anchored = true
 							w.TopSurface = SMOOTH
@@ -1461,7 +1503,6 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							)
 							w.Parent = targetContainer
 						else
-							-- Puncak lengkungan hampir datar: hindari inflasi collider WedgePart < 0.05 stud
 							local yAvg = (y0 + y1) * 0.5
 							local hRect = math.max(yCrown - yAvg, 0.4)
 							local rect = createPart(
@@ -1474,16 +1515,19 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							rect.Parent = targetContainer
 						end
 
-						-- List busur (arch ring / voussoir) tipis menonjol di sisi kiri & kanan agar siluet lengkungan makin tegas
 						if drawTrim then
+							-- Geser list busur ke dalam dinding spandrel (+ringH*0.5 sepanjang normal) agar tepi bawah rata 100% dgn rongga arch!
+							local offZ = nz * (ringH * 0.48)
+							local offY = ny * (ringH * 0.48)
 							for _, sgn in { -1, 1 } do
+								local rx = sgn * (archW * 0.5 + ringDepth * 0.5 - 0.04)
 								emitBeam(
 									targetContainer,
 									"BridgeArchRing",
-									Vector3.new(sgn * (archW * 0.5 + 0.14), y0, z0),
-									Vector3.new(sgn * (archW * 0.5 + 0.14), y1, z1),
-									0.42,
-									0.75,
+									Vector3.new(rx, y0 + offY, z0 + offZ),
+									Vector3.new(rx, y1 + offY, z1 + offZ),
+									ringDepth,
+									ringH,
 									archTrimColor,
 									pillarMat,
 									false
@@ -1491,71 +1535,85 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							end
 						end
 					end
+
+					-- Tutup setiap sambungan sudut antar segmen list busur memakai silinder miter (inset 0.004 -> 0% takikan V & 0% Z-fighting!)
+					if drawTrim then
+						for k = 2, segCount do
+							local vnz = (segNormZ[k - 1] or 0) + (segNormZ[k] or 0)
+							local vny = (segNormY[k - 1] or 1) + (segNormY[k] or 1)
+							local vLen = math.sqrt(vnz * vnz + vny * vny)
+							if vLen > 1e-4 then
+								vnz /= vLen
+								vny /= vLen
+							end
+							local jz = ptsZ[k] + vnz * (ringH * 0.48)
+							local jy = ptsY[k] + vny * (ringH * 0.48)
+							for _, sgn in { -1, 1 } do
+								local rx = sgn * (archW * 0.5 + ringDepth * 0.5 - 0.04)
+								local pin = Instance.new("Part")
+								pin.Anchored = true
+								pin.TopSurface = SMOOTH
+								pin.BottomSurface = SMOOTH
+								pin.Shape = Enum.PartType.Cylinder
+								pin.Name = "BridgeArchRingJoint"
+								pin.Color = archTrimColor
+								pin.Material = pillarMat
+								-- Sumbu X silinder sejajar tebal list (recessed 0.006 st di sisi muka agar tidak Z-fighting!)
+								pin.Size = Vector3.new(ringDepth - 0.008, ringH, ringH)
+								pin.CFrame = CFrame.new(rx, jy, jz)
+								pin.Parent = targetContainer
+							end
+						end
+					end
 				end
 
-				-- 1) Lengkungan penuh antar setiap pasangan pilar berdekatan (sampling sudut θ merata 0..π agar lengkung super halus!)
+				-- 1) Lengkungan penuh antar setiap pasangan pilar berdekatan (28..36 segmen sudut θ merata -> super mulus!)
 				for idx = 1, #pillarZs - 1 do
 					local zA = pillarZs[idx] + halfPierT
 					local zB = pillarZs[idx + 1] - halfPierT
 					local clearSpan = zB - zA
 					if clearSpan > 1.5 then
-						local hA = math.max(pillarHeightAtIndex(idx) - girderDepth - 2.4, 2.0)
-						local hB = math.max(pillarHeightAtIndex(idx + 1) - girderDepth - 2.4, 2.0)
-						local maxRise = math.max(math.min(hA, hB) * 0.72, 2.0)
-						local rise = math.clamp(clearSpan * 0.34, 2.0, maxRise)
-						local crownThick = math.min(1.6, rise * 0.25)
-						local effRise = math.max(rise - crownThick, 1.2)
-						local segs = math.clamp(math.ceil(clearSpan / 3.0), 12, 20)
+						local segs = math.clamp(math.ceil(clearSpan / 1.8), 24, 36)
 						local zCenter = (zA + zB) * 0.5
 						local halfSpan = clearSpan * 0.5
-						local ySpring = yCrown - crownThick - effRise
 						local ptsZ, ptsY = {}, {}
 						for k = 0, segs do
 							local th = (k / segs) * math.pi
 							ptsZ[k + 1] = zCenter - halfSpan * math.cos(th)
-							ptsY[k + 1] = ySpring + effRise * math.sin(th)
+							ptsY[k + 1] = sharedYSpring + sharedEffRise * math.sin(th)
 						end
 						emitArchVaultFromPoints(ptsZ, ptsY, true)
 						parameters:Pause()
 					end
 				end
 
-				-- 2) Sayap lengkung luar (haunch / seperempat elips sudut 0..π/2) dari pilar terluar menuju kedua ujung dek
+				-- 2) Sayap lengkung luar (haunch) bertemu persis di sharedYSpring (rata 100% di atas pelat impost!)
 				if #pillarZs >= 1 then
-					local firstIdx = 1
+					local haunchRise = math.max((yCrown - sharedCrownT) - sharedYSpring, 1.2)
 					local zLeftEnd = -halfZ + 0.6
-					local zLeftPier = pillarZs[firstIdx] - halfPierT
+					local zLeftPier = pillarZs[1] - halfPierT
 					local leftSpan = zLeftPier - zLeftEnd
 					if leftSpan > 1.5 then
-						local availL = math.max(pillarHeightAtIndex(firstIdx) - girderDepth - 2.4, 2.0)
-						local riseL = math.clamp(leftSpan * 0.45, 1.5, math.max(availL * 0.65, 1.5))
-						local segsL = math.clamp(math.ceil(leftSpan / 2.6), 6, 10)
-						local ySpringL = yCrown - 0.6 - riseL
+						local segsL = math.clamp(math.ceil(leftSpan / 1.4), 10, 16)
 						local ptsZ, ptsY = {}, {}
 						for k = 0, segsL do
-							-- th: 0 (di ujung dek, tinggi) -> pi/2 (di dinding pilar, rendah)
 							local th = (k / segsL) * (math.pi * 0.5)
 							ptsZ[k + 1] = zLeftEnd + leftSpan * math.sin(th)
-							ptsY[k + 1] = ySpringL + riseL * math.cos(th)
+							ptsY[k + 1] = sharedYSpring + haunchRise * math.cos(th)
 						end
 						emitArchVaultFromPoints(ptsZ, ptsY, true)
 					end
 
-					local lastIdx = #pillarZs
-					local zRightPier = pillarZs[lastIdx] + halfPierT
+					local zRightPier = pillarZs[#pillarZs] + halfPierT
 					local zRightEnd = halfZ - 0.6
 					local rightSpan = zRightEnd - zRightPier
 					if rightSpan > 1.5 then
-						local availR = math.max(pillarHeightAtIndex(lastIdx) - girderDepth - 2.4, 2.0)
-						local riseR = math.clamp(rightSpan * 0.45, 1.5, math.max(availR * 0.65, 1.5))
-						local segsR = math.clamp(math.ceil(rightSpan / 2.6), 6, 10)
-						local ySpringR = yCrown - 0.6 - riseR
+						local segsR = math.clamp(math.ceil(rightSpan / 1.4), 10, 16)
 						local ptsZ, ptsY = {}, {}
 						for k = 0, segsR do
-							-- th: 0 (di dinding pilar, rendah) -> pi/2 (di ujung dek, tinggi)
 							local th = (k / segsR) * (math.pi * 0.5)
 							ptsZ[k + 1] = zRightEnd - rightSpan * math.cos(th)
-							ptsY[k + 1] = ySpringR + riseR * math.sin(th)
+							ptsY[k + 1] = sharedYSpring + haunchRise * math.sin(th)
 						end
 						emitArchVaultFromPoints(ptsZ, ptsY, true)
 					end
