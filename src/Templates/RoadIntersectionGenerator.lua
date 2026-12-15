@@ -575,12 +575,12 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						tri(at(Pin, hRoadTop), at(center + dirs[i] * r, hRoadTop), at(center + dirs[i + 1] * r, hRoadTop),
 							roadColor, roadMaterial, roadMaterialVariant, roadThickness)
 					end
-					-- Sidewalk band + Kanstin (Curb) di sepanjang lengkung sudut persimpangan
-					local arcDist = 0
+					-- Sidewalk band + Kanstin (Curb) presisi per Block Length di sepanjang lengkung sudut persimpangan
+					local walkOutR = r + sw - effCurbW
+					local walkSpanCorner = sw - effCurbW
 					for i = 1, steps do
 						local inA = center + dirs[i] * r
 						local inB = center + dirs[i + 1] * r
-						local walkOutR = r + sw - effCurbW
 						local walkA = center + dirs[i] * walkOutR
 						local walkB = center + dirs[i + 1] * walkOutR
 						local outA = center + dirs[i] * (r + sw)
@@ -588,18 +588,143 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						if not hasCurb then
 							walkQuad(inA, outA, outB, inB)
 						else
-							if sw - effCurbW > 0.02 then
+							if walkSpanCorner > 0.02 then
 								walkQuad(inA, walkA, walkB, inB)
 							end
-							local chordLen = (outB - outA).Magnitude
-							local col = if curbStyle == "Striped" and (math.floor(arcDist / curbStripeLength) % 2 == 1)
-								then curbColor2
-								else curbColor1
-							quad(at(walkA, hSideTop), at(outA, hSideTop), at(outB, hSideTop), at(walkB, hSideTop),
-								col, curbMaterial, "", roadThickness + curbHeight)
-							arcDist += chordLen
+							if curbStyle ~= "Striped" then
+								quad(at(walkA, hSideTop), at(outA, hSideTop), at(outB, hSideTop), at(walkB, hSideTop),
+									curbColor1, curbMaterial, "", roadThickness + curbHeight)
+							end
 						end
 					end
+
+					-- Kanstin belang 2 warna di sudut lengkung: dipecah presisi di setiap kelipatan curbStripeLength
+					if hasCurb and curbStyle == "Striped" then
+						local rCurbMid = r + sw - effCurbW * 0.5
+						local totalCurbArc = math.abs(sweep) * rCurbMid
+						if totalCurbArc > 0.1 then
+							local maxK = math.min(200, math.floor(totalCurbArc / curbStripeLength))
+							for k = 0, maxK do
+								local sA = k * curbStripeLength
+								local sB = math.min((k + 1) * curbStripeLength, totalCurbArc)
+								if sB - sA > 0.05 then
+									local angA = sweep * (sA / totalCurbArc)
+									local angB = sweep * (sB / totalCurbArc)
+									local subSteps = math.max(1, math.ceil(math.abs(angB - angA) / maxAngle))
+									local col = if (k % 2 == 0) then curbColor1 else curbColor2
+									for sub = 0, subSteps - 1 do
+										local a0 = angA + (angB - angA) * (sub / subSteps)
+										local a1 = angA + (angB - angA) * ((sub + 1) / subSteps)
+										local d0 = rotY(v1, a0) / r
+										local d1 = rotY(v1, a1) / r
+										quad(
+											at(center + d0 * walkOutR, hSideTop),
+											at(center + d0 * (r + sw), hSideTop),
+											at(center + d1 * (r + sw), hSideTop),
+											at(center + d1 * walkOutR, hSideTop),
+											col, curbMaterial, "", roadThickness + curbHeight
+										)
+									end
+								end
+							end
+						end
+					end
+
+					-- Nat Beton Melintang (Tile Joints) di sepanjang lengkung sudut persimpangan
+					if swJointsEnabled and walkSpanCorner > 0.25 then
+						local rWalkMid = r + walkSpanCorner * 0.5
+						local totalWalkArc = math.abs(sweep) * rWalkMid
+						if totalWalkArc > swJointSpacing then
+							local jointColor = sidewalkColor:Lerp(Color3.fromRGB(22, 24, 28), 0.42)
+							local kMax = math.min(80, math.floor((totalWalkArc - 0.5) / swJointSpacing))
+							for k = 1, kMax do
+								local frac = (k * swJointSpacing) / totalWalkArc
+								local dU = rotY(v1, sweep * frac) / r
+								local pOut = at(center + dU * r, hSideTop + 0.02)
+								local pIn = at(center + dU * (r + walkSpanCorner), hSideTop + 0.02)
+								local jp = createPart(
+									"SidewalkJoint",
+									jointColor,
+									Enum.Material.SmoothPlastic,
+									Vector3.new(walkSpanCorner, 0.03, 0.14),
+									CFrame.lookAt((pOut + pIn) * 0.5, pIn) * CFrame.Angles(0, -math.pi / 2, 0)
+								)
+								jp.CanCollide = false
+								jp.Parent = targetContainer
+							end
+						end
+					end
+
+					-- Trotoar Marker (Guiding Block / Bike Line / Neon) melengkung menyambung penuh di sudut persimpangan
+					if swMarkCfg.style ~= "Off" and walkSpanCorner > 0.25 then
+						local n = swMarkCfg.lines
+						local mw = math.min(swMarkCfg.width, walkSpanCorner * 0.8)
+						local pitch = mw + math.max(mw * 0.75, 0.3)
+						local bundleHalf = ((n - 1) * pitch + mw) * 0.5
+						local distFromOuter: number
+						if swMarkAlign == "Inner" then
+							distFromOuter = walkSpanCorner - bundleHalf - 0.35 - swMarkOffset
+						elseif swMarkAlign == "Outer" then
+							distFromOuter = bundleHalf + 0.35 + swMarkOffset
+						else
+							distFromOuter = walkSpanCorner * 0.5 - swMarkOffset
+						end
+						distFromOuter = math.clamp(distFromOuter, bundleHalf, math.max(bundleHalf, walkSpanCorner - bundleHalf))
+						local miterExt = (mw / 2) * math.tan(math.abs(sweep) / (2 * steps))
+
+						for kLine = 1, n do
+							local off = (kLine - (n + 1) * 0.5) * pitch
+							local rLine = r + distFromOuter + off
+							if swMarkCfg.style == "Dashed" then
+								local totalLineArc = math.abs(sweep) * rLine
+								local period = swMarkCfg.length + swMarkCfg.gap
+								local pos = swMarkCfg.gap * 0.5
+								local cnt = 0
+								while pos < totalLineArc and cnt < 120 do
+									local segEnd = math.min(pos + swMarkCfg.length, totalLineArc)
+									if segEnd - pos >= 0.25 then
+										local ang0 = sweep * (pos / totalLineArc)
+										local ang1 = sweep * (segEnd / totalLineArc)
+										local subN = math.max(1, math.ceil(math.abs(ang1 - ang0) / maxAngle))
+										for sub = 0, subN - 1 do
+											local a0 = ang0 + (ang1 - ang0) * (sub / subN)
+											local a1 = ang0 + (ang1 - ang0) * ((sub + 1) / subN)
+											local p0 = at(center + (rotY(v1, a0) / r) * rLine, hSideTop + 0.04)
+											local p1 = at(center + (rotY(v1, a1) / r) * rLine, hSideTop + 0.04)
+											local segLen = (p1 - p0).Magnitude
+											if segLen >= 0.1 then
+												local pad = if sub > 0 then 0.03 else 0
+												local padE = if sub < subN - 1 then 0.03 else 0
+												local dirU = (p1 - p0) / segLen
+												local q0 = p0 - dirU * pad
+												local q1 = p1 + dirU * padE
+												local sp = createPart("SidewalkMarking", swMarkCfg.color, swMarkCfg.material, Vector3.new((q1 - q0).Magnitude, MARK_THICKNESS, mw), CFrame.lookAt((q0 + q1) * 0.5, q1) * CFrame.Angles(0, -math.pi / 2, 0))
+												sp.CanCollide = false
+												sp.Parent = targetContainer
+											end
+										end
+									end
+									pos += period
+									cnt += 1
+								end
+							else
+								for i = 1, steps do
+									local p0 = at(center + dirs[i] * rLine, hSideTop + 0.04)
+									local p1 = at(center + dirs[i + 1] * rLine, hSideTop + 0.04)
+									local segLen = (p1 - p0).Magnitude
+									if segLen >= 0.1 then
+										local dirU = (p1 - p0) / segLen
+										local q0 = p0 - dirU * miterExt
+										local q1 = p1 + dirU * miterExt
+										local sp = createPart("SidewalkMarking", swMarkCfg.color, swMarkCfg.material, Vector3.new((q1 - q0).Magnitude, MARK_THICKNESS, mw), CFrame.lookAt((q0 + q1) * 0.5, q1) * CFrame.Angles(0, -math.pi / 2, 0))
+										sp.CanCollide = false
+										sp.Parent = targetContainer
+									end
+								end
+							end
+						end
+					end
+
 					-- Straight sidewalk strips from the arc ends to the open ends
 					if dzAvail - d > 1e-3 then
 						local inward = nZ * (-sZ * sw)
@@ -624,13 +749,14 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							blendBox(T2, Pin + eXdir * dxAvail, nX * sX)
 						end
 					end
-					-- Edge-line arc mengikuti EdgeMarkOffset & EdgeMarkWidth
-					local edgeArc = {}
-					for i = 1, steps + 1 do
-						edgeArc[i] = center + dirs[i] * (r + sw + edgeInsetEff)
-					end
+					-- Simpan geometri lengkung untuk marka Edge (multi-line & dashed di sudut belokan)
 					cornerData[sZ .. "," .. sX] = {
-						edgeArc = edgeArc,
+						center = center,
+						v1 = v1,
+						r = r,
+						sweep = sweep,
+						steps = steps,
+						dirs = dirs,
 						edgeExtend = (edgeCfg.width / 2) * math.tan(math.abs(sweep) / (2 * steps)),
 						tZ = -sX * Pin.Z + d,
 						tX = sZ * Pin:Dot(uX) + d,
@@ -757,19 +883,51 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				return markings
 			end
 
-			-- Lengkung marka tepi di sudut belokan persimpangan
+			-- Lengkung marka tepi (Edge) di sudut belokan persimpangan: mendukung multi-line (1..10) & Solid/Dashed
 			if edgeCfg.style ~= "Off" then
+				local eN = edgeCfg.lines
+				local eW = edgeCfg.width
+				local ePitch = eW + math.max(eW * 0.75, 0.35)
 				for _, data in cornerData do
-					local pts = data.edgeArc
-					for i = 1, #pts - 1 do
-						local dir = (pts[i + 1] - pts[i]).Unit
-						markingStrip(
-							pts[i] - dir * data.edgeExtend,
-							pts[i + 1] + dir * data.edgeExtend,
-							edgeCfg.color,
-							edgeCfg.width,
-							edgeCfg.material
-						)
+					for kLine = 1, eN do
+						local lineOff = (kLine - (eN + 1) * 0.5) * ePitch
+						local rEdge = data.r + sw + edgeInsetEff + lineOff
+						if edgeCfg.style == "Dashed" then
+							local totalArc = math.abs(data.sweep) * rEdge
+							local period = edgeCfg.length + edgeCfg.gap
+							local pos = edgeCfg.gap * 0.5
+							local cnt = 0
+							while pos < totalArc and cnt < 120 do
+								local segEnd = math.min(pos + edgeCfg.length, totalArc)
+								if segEnd - pos >= 0.25 then
+									local ang0 = data.sweep * (pos / totalArc)
+									local ang1 = data.sweep * (segEnd / totalArc)
+									local subN = math.max(1, math.ceil(math.abs(ang1 - ang0) / maxAngle))
+									for sub = 0, subN - 1 do
+										local a0 = ang0 + (ang1 - ang0) * (sub / subN)
+										local a1 = ang0 + (ang1 - ang0) * ((sub + 1) / subN)
+										local p0 = data.center + (rotY(data.v1, a0) / data.r) * rEdge
+										local p1 = data.center + (rotY(data.v1, a1) / data.r) * rEdge
+										markingStrip(p0, p1, edgeCfg.color, eW, edgeCfg.material)
+									end
+								end
+								pos += period
+								cnt += 1
+							end
+						else
+							for i = 1, data.steps do
+								local p0 = data.center + data.dirs[i] * rEdge
+								local p1 = data.center + data.dirs[i + 1] * rEdge
+								local dir = (p1 - p0).Unit
+								markingStrip(
+									p0 - dir * data.edgeExtend,
+									p1 + dir * data.edgeExtend,
+									edgeCfg.color,
+									eW,
+									edgeCfg.material
+								)
+							end
+						end
 					end
 				end
 			end

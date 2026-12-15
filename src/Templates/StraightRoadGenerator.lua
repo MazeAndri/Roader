@@ -669,13 +669,19 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			end
 		end
 
-		-- Hitung panjang busur kumulatif di sumbu tengah sekali saja; dipakai bersama oleh Kanstin/Curb dan Marka!
-		local centerlineArcLength = { [1] = 0 }
-		for i = 1, totalNumSegments do
-			local centreA = sliceCFrames[i] * Vector3.new(0, hRoadTop + 0.05, 0)
-			local centreB = sliceCFrames[i + 1] * Vector3.new(0, hRoadTop + 0.05, 0)
-			centerlineArcLength[i + 1] = centerlineArcLength[i] + (centreB - centreA).Magnitude
+		-- Helper panjang busur kumulatif pada offset lateral tertentu (agar Kanstin, Tile Joints,
+		-- & Trotoar Marker di tikungan tajam sisi dalam maupun luar punya panjang blok yang seragam!)
+		local function buildArcLengthsAt(latOffset: number, yOffset: number): { number }
+			local arc = { [1] = 0 }
+			for i = 1, totalNumSegments do
+				local a = sliceCFrames[i] * Vector3.new(latOffset, yOffset, 0)
+				local b = sliceCFrames[i + 1] * Vector3.new(latOffset, yOffset, 0)
+				arc[i + 1] = arc[i] + (b - a).Magnitude
+			end
+			return arc
 		end
+
+		local centerlineArcLength = buildArcLengthsAt(0, hRoadTop + 0.05)
 
 		-- Side Path / Trotoar + Kanstin (Curb) kiri & kanan: tebal padat penuh sejajar dasar `roadThickness` (-Y)!
 		local hasLeftSide = sidewalkWidth > 0.01 and (sidewalkSide == "Both" or sidewalkSide == "Left")
@@ -725,12 +731,14 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					local curbInnerLat = sgn * roadHalfWidth
 					local curbOuterLat = walkInnerLat
 					if curbStyle == "Striped" then
+						-- Pakai panjang busur sisi kanstin sendiri agar di tikungan dalam tidak gepeng dan di luar tidak melar
+						local curbArc = buildArcLengthsAt((curbInnerLat + curbOuterLat) * 0.5, hSideTop)
 						local emittedCurb = 0
 						for i = 1, totalNumSegments do
 							parameters:Pause()
 							local fa, fb = sliceCFrames[i], sliceCFrames[i + 1]
-							local s0 = centerlineArcLength[i]
-							local s1 = centerlineArcLength[i + 1]
+							local s0 = curbArc[i]
+							local s1 = curbArc[i + 1]
 							local ds = s1 - s0
 							if ds < 1e-4 then
 								continue
@@ -787,52 +795,58 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				end
 			end
 
-			-- Nat Beton Melintang (Tile Joints) di atas permukaan trotoar (y = hSideTop + 0.02, di bawah SidewalkMarking)
-			local totalRoadArc = centerlineArcLength[totalNumSegments + 1] or 0
-			if swJointsEnabled and totalRoadArc > swJointSpacing then
+			-- Nat Beton Melintang (Tile Joints) pakai panjang busur masing-masing sisi trotoar
+			if swJointsEnabled then
 				local walkInner = roadHalfWidth + effCurbW
 				local walkOuter = halfWidth
 				if walkOuter - walkInner > 0.2 then
 					local jointColor = sidewalkColor:Lerp(Color3.fromRGB(22, 24, 28), 0.42)
-					local segCursor = 1
-					local emittedJoints = 0
-					local kMax = math.floor((totalRoadArc - 0.5) / swJointSpacing)
-					for k = 1, kMax do
-						local sTarget = k * swJointSpacing
-						while segCursor < totalNumSegments and centerlineArcLength[segCursor + 1] < sTarget do
-							segCursor += 1
+					local walkMid = (walkInner + walkOuter) * 0.5
+					for _, sgn in { -1, 1 } do
+						local drawSide = (sgn < 0 and hasLeftSide) or (sgn > 0 and hasRightSide)
+						if not drawSide then
+							continue
 						end
-						local s0 = centerlineArcLength[segCursor]
-						local s1 = centerlineArcLength[segCursor + 1]
-						local ds = s1 - s0
-						if ds > 1e-4 then
-							local u = math.clamp((sTarget - s0) / ds, 0, 1)
-							local cf = sliceCFrames[segCursor]:Lerp(sliceCFrames[segCursor + 1], u)
-							for _, sgn in { -1, 1 } do
-								local drawSide = (sgn < 0 and hasLeftSide) or (sgn > 0 and hasRightSide)
-								if drawSide then
-									local pIn = cf * Vector3.new(sgn * walkInner, hSideTop + 0.02, 0)
-									local pOut = cf * Vector3.new(sgn * walkOuter, hSideTop + 0.02, 0)
-									local spanLen = (pOut - pIn).Magnitude
-									if spanLen > 0.1 then
-										local jp = createPart(
-											"SidewalkJoint",
-											jointColor,
-											Enum.Material.SmoothPlastic,
-											Vector3.new(spanLen, 0.03, 0.14),
-											CFrame.lookAt((pIn + pOut) * 0.5, pOut, cf.UpVector) * CFrame.Angles(0, -math.pi / 2, 0)
-										)
-										jp.CanCollide = false
-										jp.Parent = targetContainer
-									end
+						local walkArc = buildArcLengthsAt(sgn * walkMid, hSideTop + 0.02)
+						local totalSideArc = walkArc[totalNumSegments + 1] or 0
+						if totalSideArc <= swJointSpacing then
+							continue
+						end
+						local segCursor = 1
+						local emittedJoints = 0
+						local kMax = math.floor((totalSideArc - 0.5) / swJointSpacing)
+						for k = 1, kMax do
+							local sTarget = k * swJointSpacing
+							while segCursor < totalNumSegments and walkArc[segCursor + 1] < sTarget do
+								segCursor += 1
+							end
+							local s0 = walkArc[segCursor]
+							local s1 = walkArc[segCursor + 1]
+							local ds = s1 - s0
+							if ds > 1e-4 then
+								local u = math.clamp((sTarget - s0) / ds, 0, 1)
+								local cf = sliceCFrames[segCursor]:Lerp(sliceCFrames[segCursor + 1], u)
+								local pIn = cf * Vector3.new(sgn * walkInner, hSideTop + 0.02, 0)
+								local pOut = cf * Vector3.new(sgn * walkOuter, hSideTop + 0.02, 0)
+								local spanLen = (pOut - pIn).Magnitude
+								if spanLen > 0.1 then
+									local jp = createPart(
+										"SidewalkJoint",
+										jointColor,
+										Enum.Material.SmoothPlastic,
+										Vector3.new(spanLen, 0.03, 0.14),
+										CFrame.lookAt((pIn + pOut) * 0.5, pOut, cf.UpVector) * CFrame.Angles(0, -math.pi / 2, 0)
+									)
+									jp.CanCollide = false
+									jp.Parent = targetContainer
 								end
-							end
-							emittedJoints += 1
-							if emittedJoints >= 300 then
-								break
-							end
-							if emittedJoints % 25 == 0 then
-								parameters:Pause()
+								emittedJoints += 1
+								if emittedJoints >= 300 then
+									break
+								end
+								if emittedJoints % 25 == 0 then
+									parameters:Pause()
+								end
 							end
 						end
 					end
@@ -892,14 +906,15 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							local lineOff = (kLine - (n + 1) * 0.5) * pitch
 							local lat = sgn * (baseDist + lineOff)
 							if isDottedSW then
+								local swMarkArc = buildArcLengthsAt(lat, yMark)
 								local phaseShift = -mDashGap * 0.5
 								local emittedSW = 0
 								for i = 1, totalNumSegments do
 									parameters:Pause()
 									local pa = sliceCFrames[i] * Vector3.new(lat, yMark, 0)
 									local pb = sliceCFrames[i + 1] * Vector3.new(lat, yMark, 0)
-									local s0 = centerlineArcLength[i]
-									local s1 = centerlineArcLength[i + 1]
+									local s0 = swMarkArc[i]
+									local s1 = swMarkArc[i + 1]
 									local ds = s1 - s0
 									if (pb - pa).Magnitude < 1e-4 or ds < 1e-4 then
 										continue
