@@ -364,7 +364,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				local cB1 = outerB + inwardVec
 				if curbStyle == "Striped" then
 					local totalLen = (cB0 - cA0).Magnitude
-					local stepsC = math.max(1, math.ceil(totalLen / curbStripeLength))
+					local stepsC = math.max(1, math.round(totalLen / curbStripeLength))
 					stepsC = math.min(stepsC, 120)
 					for k = 0, stepsC - 1 do
 						local u0 = k / stepsC
@@ -426,8 +426,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					for kLine = 1, n do
 						local off = (kLine - (n + 1) * 0.5) * pitch
 						local shift = inUnit * (distFromOuter + off)
-						local p0 = at(outerA + shift, hSideTop + 0.04)
-						local p1 = at(outerB + shift, hSideTop + 0.04)
+						local p0 = at(outerA + shift, hSideTop + 0.05)
+						local p1 = at(outerB + shift, hSideTop + 0.05)
 						if swMarkCfg.style == "Dashed" then
 							local period = swMarkCfg.length + swMarkCfg.gap
 							local pos = swMarkCfg.gap * 0.5
@@ -488,27 +488,46 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			part.Parent = targetContainer
 		end
 
-		-- Corner of the central parallelogram on side sZ of road Z (its edge
-		-- x = sZ*wZ/2) and side sX of road X (its edge p.nX = sX*wX/2)
+		-- Corner of the central parallelogram on side sZ of road Z (outer sidewalk edge
+		-- x = sZ*wZ/2) and side sX of road X (outer sidewalk edge p.nX = sX*wX/2)
+		local rWZ = math.max(wZ - 2 * sw, 0.2)
+		local rWX = math.max(wX - 2 * sw, 0.2)
 		local function cornerPoint(sZ, sX): Vector3
 			local x = sZ * wZ / 2
 			local z = (sX * wX / 2 - x * cosA) / -sinA
 			return Vector3.new(x, 0, z)
 		end
+		-- Titik sudut pertemuan tepi ASPAL murni (tepat di bibir kanstin, tanpa menembus trotoar)
+		-- sehingga 0% tumpang tindih / 0% Z-fighting antara aspal, kanstin, dan trotoar.
+		local function roadCornerPoint(sZ, sX): Vector3
+			local x = sZ * rWZ / 2
+			local z = (sX * rWX / 2 - x * cosA) / -sinA
+			return Vector3.new(x, 0, z)
+		end
 
-		-- Central overlap parallelogram
-		roadQuad(cornerPoint(1, 1), cornerPoint(1, -1), cornerPoint(-1, -1), cornerPoint(-1, 1))
+		-- Central overlap parallelogram (aspal murni di dalam bibir kanstin)
+		roadQuad(roadCornerPoint(1, 1), roadCornerPoint(1, -1), roadCornerPoint(-1, -1), roadCornerPoint(-1, 1))
 
-		-- Road Z stubs: from the z = s*halfZ face to road X's near edge
+		-- Road Z stubs: from the z = s*halfZ face to road X's near asphalt edge
 		for _, s in { -1, 1 } do
+			local cPos = roadCornerPoint(1, -s)
+			local cNeg = roadCornerPoint(-1, -s)
+			-- Cegah stub terlipat balik jika model Intersection lama belum diperbesar pada sudut lancip
+			if s > 0 then
+				cPos = Vector3.new(cPos.X, 0, math.min(cPos.Z, halfZ))
+				cNeg = Vector3.new(cNeg.X, 0, math.min(cNeg.Z, halfZ))
+			else
+				cPos = Vector3.new(cPos.X, 0, math.max(cPos.Z, -halfZ))
+				cNeg = Vector3.new(cNeg.X, 0, math.max(cNeg.Z, -halfZ))
+			end
 			roadQuad(
-				Vector3.new(-wZ / 2, 0, s * halfZ),
-				Vector3.new(wZ / 2, 0, s * halfZ),
-				cornerPoint(1, -s),
-				cornerPoint(-1, -s)
+				Vector3.new(-rWZ / 2, 0, s * halfZ),
+				Vector3.new(rWZ / 2, 0, s * halfZ),
+				cPos,
+				cNeg
 			)
 		end
-		-- Road X stubs: from the x = t*halfX face to road Z's near edge
+		-- Road X stubs: from the x = t*halfX face to road Z's near asphalt edge
 		-- (Squared ends: perpendicular to the road at halfX along it, the
 		-- length it would have at 90 degrees, so straight segments join flush)
 		for _, t in { -1, 1 } do
@@ -516,22 +535,30 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				continue
 			end
 			local endCentre = uX * (t * halfX)
+			local cNeg = roadCornerPoint(t, -1)
+			local cPos = roadCornerPoint(t, 1)
+			-- Cegah stub X terlipat balik pada model lama bersudut lancip
+			local dNeg = cNeg:Dot(uX) * t
+			if dNeg > halfX then
+				cNeg = cNeg - uX * (t * (dNeg - halfX))
+			end
+			local dPos = cPos:Dot(uX) * t
+			if dPos > halfX then
+				cPos = cPos - uX * (t * (dPos - halfX))
+			end
 			roadQuad(
-				endCentre + nX * (wX / 2),
-				endCentre - nX * (wX / 2),
-				cornerPoint(t, -1),
-				cornerPoint(t, 1)
+				endCentre + nX * (rWX / 2),
+				endCentre - nX * (rWX / 2),
+				cNeg,
+				cPos
 			)
 		end
 
-		-- Corner fillets: at each corner the two roads' pavement edge lines
-		-- meet; join them with an arc tangent to both, sized to the space
-		-- available in the box (bigger box = smoother corner). The fillet
-		-- centre sits on the OUTSIDE of the corner, so going inward from the
-		-- arc means increasing radius: the raised sidewalk band spans
-		-- [r, r + sw], i.e. from the pavement edge inward to the curb face,
-		-- matching the road cross-section. Per corner data is kept for the
-		-- markings pass below.
+		-- Corner fillets: at each corner the two roads' outer edges meet; join them
+		-- with an arc tangent to both, sized to the space available in the box.
+		-- Aspal corner flare berhenti tepat di bibir kanstin (rCurb = r + sw), sementara
+		-- kanstin [walkOutR, rCurb] dan trotoar [r, walkOutR] berbagi vertex busur yang sama
+		-- persis agar 0% Z-fighting, 0% celah sisi, dan 0% irisan tipis belang di ujung.
 		local function rotY(v: Vector3, a: number): Vector3
 			local c, s = math.cos(a), math.sin(a)
 			return Vector3.new(v.X * c + v.Z * s, 0, -v.X * s + v.Z * c)
@@ -544,9 +571,10 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					continue
 				end
 				local Pin = cornerPoint(sZ, sX)
+				local roadPin = roadCornerPoint(sZ, sX)
 				local eZdir = Vector3.new(0, 0, -sX)
 				local eXdir = uX * sZ
-				-- Distances along the pavement edges to the open end planes
+				-- Distances along the outer edges to the open end planes
 				local dzAvail = (-sX * halfZ - Pin.Z) / -sX
 				local dxAvail = halfX - sZ * Pin:Dot(uX)
 				local d = math.min(dzAvail, dxAvail)
@@ -565,68 +593,77 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					elseif sweep < -math.pi then
 						sweep += 2 * math.pi
 					end
+					local rCurb = r + sw
+					local walkOutR = r + sw - effCurbW
+					local walkSpanCorner = sw - effCurbW
+
+					-- Bangun satu daftar sudut terpadu untuk aspal flare, kanstin, dan trotoar
+					-- agar vertex tepi 100% cocok dan belang kanstin terbagi rata tanpa sisa tipis.
+					local arcDirs: { Vector3 } = {}
+					local arcColors: { Color3 } = {}
+					local arcCount: number
+					if hasCurb and curbStyle == "Striped" then
+						local rCurbMid = r + sw - effCurbW * 0.5
+						local totalCurbArc = math.abs(sweep) * rCurbMid
+						local stripeCount = math.max(1, math.min(180, math.round(totalCurbArc / curbStripeLength)))
+						local stripeAng = sweep / stripeCount
+						local subPerStripe = math.max(1, math.ceil(math.abs(stripeAng) / maxAngle))
+						arcCount = stripeCount * subPerStripe
+						for i = 0, arcCount do
+							arcDirs[i + 1] = rotY(v1, sweep * i / arcCount) / r
+						end
+						for i = 1, arcCount do
+							local stripeIdx = math.floor((i - 1) / subPerStripe)
+							arcColors[i] = if (stripeIdx % 2 == 0) then curbColor1 else curbColor2
+						end
+					else
+						arcCount = math.max(2, math.ceil(math.abs(sweep) / maxAngle))
+						for i = 0, arcCount do
+							arcDirs[i + 1] = rotY(v1, sweep * i / arcCount) / r
+						end
+						for i = 1, arcCount do
+							arcColors[i] = curbColor1
+						end
+					end
+
+					-- Daftar sudut halus terpisah untuk marka (tidak perlu sepadat belang kanstin)
 					local steps = math.max(2, math.ceil(math.abs(sweep) / maxAngle))
 					local dirs = {}
 					for i = 0, steps do
 						dirs[i + 1] = rotY(v1, sweep * i / steps) / r
 					end
-					-- Drivable flare out to the curb arc
-					for i = 1, steps do
-						tri(at(Pin, hRoadTop), at(center + dirs[i] * r, hRoadTop), at(center + dirs[i + 1] * r, hRoadTop),
-							roadColor, roadMaterial, roadMaterialVariant, roadThickness)
+
+					-- Drivable asphalt flare: berhenti tepat di bibir kanstin (rCurb), 0% overlap trotoar!
+					for i = 1, arcCount do
+						tri(
+							at(roadPin, hRoadTop),
+							at(center + arcDirs[i] * rCurb, hRoadTop),
+							at(center + arcDirs[i + 1] * rCurb, hRoadTop),
+							roadColor, roadMaterial, roadMaterialVariant, roadThickness
+						)
 					end
-					-- Sidewalk band + Kanstin (Curb) presisi per Block Length di sepanjang lengkung sudut persimpangan
-					local walkOutR = r + sw - effCurbW
-					local walkSpanCorner = sw - effCurbW
-					for i = 1, steps do
-						local inA = center + dirs[i] * r
-						local inB = center + dirs[i + 1] * r
-						local walkA = center + dirs[i] * walkOutR
-						local walkB = center + dirs[i + 1] * walkOutR
-						local outA = center + dirs[i] * (r + sw)
-						local outB = center + dirs[i + 1] * (r + sw)
+
+					-- Sidewalk band + Kanstin berbagi vertex arcDirs yang sama persis (0% celah/step!)
+					for i = 1, arcCount do
+						local inA = center + arcDirs[i] * r
+						local inB = center + arcDirs[i + 1] * r
+						local walkA = center + arcDirs[i] * walkOutR
+						local walkB = center + arcDirs[i + 1] * walkOutR
+						local outA = center + arcDirs[i] * rCurb
+						local outB = center + arcDirs[i + 1] * rCurb
 						if not hasCurb then
 							walkQuad(inA, outA, outB, inB)
 						else
 							if walkSpanCorner > 0.02 then
 								walkQuad(inA, walkA, walkB, inB)
 							end
-							if curbStyle ~= "Striped" then
-								quad(at(walkA, hSideTop), at(outA, hSideTop), at(outB, hSideTop), at(walkB, hSideTop),
-									curbColor1, curbMaterial, "", roadThickness + curbHeight)
-							end
-						end
-					end
-
-					-- Kanstin belang 2 warna di sudut lengkung: dipecah presisi di setiap kelipatan curbStripeLength
-					if hasCurb and curbStyle == "Striped" then
-						local rCurbMid = r + sw - effCurbW * 0.5
-						local totalCurbArc = math.abs(sweep) * rCurbMid
-						if totalCurbArc > 0.1 then
-							local maxK = math.min(200, math.floor(totalCurbArc / curbStripeLength))
-							for k = 0, maxK do
-								local sA = k * curbStripeLength
-								local sB = math.min((k + 1) * curbStripeLength, totalCurbArc)
-								if sB - sA > 0.05 then
-									local angA = sweep * (sA / totalCurbArc)
-									local angB = sweep * (sB / totalCurbArc)
-									local subSteps = math.max(1, math.ceil(math.abs(angB - angA) / maxAngle))
-									local col = if (k % 2 == 0) then curbColor1 else curbColor2
-									for sub = 0, subSteps - 1 do
-										local a0 = angA + (angB - angA) * (sub / subSteps)
-										local a1 = angA + (angB - angA) * ((sub + 1) / subSteps)
-										local d0 = rotY(v1, a0) / r
-										local d1 = rotY(v1, a1) / r
-										quad(
-											at(center + d0 * walkOutR, hSideTop),
-											at(center + d0 * (r + sw), hSideTop),
-											at(center + d1 * (r + sw), hSideTop),
-											at(center + d1 * walkOutR, hSideTop),
-											col, curbMaterial, "", roadThickness + curbHeight
-										)
-									end
-								end
-							end
+							quad(
+								at(walkA, hSideTop),
+								at(outA, hSideTop),
+								at(outB, hSideTop),
+								at(walkB, hSideTop),
+								arcColors[i], curbMaterial, "", roadThickness + curbHeight
+							)
 						end
 					end
 
@@ -689,8 +726,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 										for sub = 0, subN - 1 do
 											local a0 = ang0 + (ang1 - ang0) * (sub / subN)
 											local a1 = ang0 + (ang1 - ang0) * ((sub + 1) / subN)
-											local p0 = at(center + (rotY(v1, a0) / r) * rLine, hSideTop + 0.04)
-											local p1 = at(center + (rotY(v1, a1) / r) * rLine, hSideTop + 0.04)
+											local p0 = at(center + (rotY(v1, a0) / r) * rLine, hSideTop + 0.05)
+											local p1 = at(center + (rotY(v1, a1) / r) * rLine, hSideTop + 0.05)
 											local segLen = (p1 - p0).Magnitude
 											if segLen >= 0.1 then
 												local pad = if sub > 0 then 0.03 else 0
@@ -709,13 +746,16 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 								end
 							else
 								for i = 1, steps do
-									local p0 = at(center + dirs[i] * rLine, hSideTop + 0.04)
-									local p1 = at(center + dirs[i + 1] * rLine, hSideTop + 0.04)
+									local p0 = at(center + dirs[i] * rLine, hSideTop + 0.05)
+									local p1 = at(center + dirs[i + 1] * rLine, hSideTop + 0.05)
 									local segLen = (p1 - p0).Magnitude
 									if segLen >= 0.1 then
 										local dirU = (p1 - p0) / segLen
-										local q0 = p0 - dirU * miterExt
-										local q1 = p1 + dirU * miterExt
+										-- Miter hanya pada sambungan dalam; jangan menonjol keluar di ujung terbuka (i==1 / i==steps)
+										local padA = if i > 1 then miterExt else 0
+										local padB = if i < steps then miterExt else 0
+										local q0 = p0 - dirU * padA
+										local q1 = p1 + dirU * padB
 										local sp = createPart("SidewalkMarking", swMarkCfg.color, swMarkCfg.material, Vector3.new((q1 - q0).Magnitude, MARK_THICKNESS, mw), CFrame.lookAt((q0 + q1) * 0.5, q1) * CFrame.Angles(0, -math.pi / 2, 0))
 										sp.CanCollide = false
 										sp.Parent = targetContainer
@@ -919,9 +959,12 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 								local p0 = data.center + data.dirs[i] * rEdge
 								local p1 = data.center + data.dirs[i + 1] * rEdge
 								local dir = (p1 - p0).Unit
+								-- Jangan memperpanjang ujung pertama & terakhir agar garis Edge tidak keluar dari kotak persimpangan
+								local padA = if i > 1 then data.edgeExtend else 0
+								local padB = if i < data.steps then data.edgeExtend else 0
 								markingStrip(
-									p0 - dir * data.edgeExtend,
-									p1 + dir * data.edgeExtend,
+									p0 - dir * padA,
+									p1 + dir * padB,
 									edgeCfg.color,
 									eW,
 									edgeCfg.material

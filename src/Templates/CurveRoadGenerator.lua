@@ -753,6 +753,65 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local hasCurb = curbStyle ~= "Off" and sidewalkWidth > 0.2
 		local effCurbW = if hasCurb then math.min(curbWidth, sidewalkWidth * 0.6) else 0
 		if sidewalkWidth > 0.01 then
+			-- Hitung posisi lateral Trotoar Marker lebih awal agar mesh trotoar pada tikungan
+			-- menanjak ikut dipecah tepat di bawah garis marka (0% marka tenggelam!).
+			local walkInnerAbs = roadHalfWidth + effCurbW
+			local walkOuterAbs = halfWidth
+			local walkSpanAbs = walkOuterAbs - walkInnerAbs
+			local swMarkLats: { number } = {}
+			if swMarkCfg.style ~= "Off" and walkSpanAbs > 0.25 then
+				local nM = swMarkCfg.lines
+				local mwM = math.min(swMarkCfg.width, walkSpanAbs * 0.8)
+				local pitchM = mwM + math.max(mwM * 0.75, 0.3)
+				local bundleHalfM = ((nM - 1) * pitchM + mwM) * 0.5
+				local baseDistM: number
+				if swMarkAlign == "Inner" then
+					baseDistM = walkInnerAbs + bundleHalfM + 0.35 + swMarkOffset
+				elseif swMarkAlign == "Outer" then
+					baseDistM = walkOuterAbs - bundleHalfM - 0.35 - swMarkOffset
+				else
+					baseDistM = (walkInnerAbs + walkOuterAbs) * 0.5 + swMarkOffset
+				end
+				local minDistM = walkInnerAbs + bundleHalfM
+				local maxDistM = math.max(minDistM, walkOuterAbs - bundleHalfM)
+				baseDistM = math.clamp(baseDistM, minDistM, maxDistM)
+				for kLine = 1, nM do
+					local lineOff = (kLine - (nM + 1) * 0.5) * pitchM
+					table.insert(swMarkLats, baseDistM + lineOff)
+				end
+			end
+
+			local swBounds = { walkInnerAbs, walkOuterAbs }
+			if walkSpanAbs > 0.02 and (hasVerticality or totalCost >= 0.01) then
+				for _, mLat in swMarkLats do
+					if mLat > walkInnerAbs + 0.05 and mLat < walkOuterAbs - 0.05 then
+						table.insert(swBounds, mLat)
+					end
+				end
+				table.sort(swBounds)
+				local uniqSW = { swBounds[1] }
+				for idx = 2, #swBounds do
+					if swBounds[idx] - uniqSW[#uniqSW] > 0.05 then
+						table.insert(uniqSW, swBounds[idx])
+					end
+				end
+				if maxSegmentTwist > 0.001 then
+					local swTwistDev = 0.06 * maxAngle / math.rad(10)
+					local maxSWStrip = math.max(0.8, (2 * swTwistDev) / math.sin(math.min(maxSegmentTwist, math.pi) / 2))
+					local subSW = { uniqSW[1] }
+					for idx = 2, #uniqSW do
+						local a, b = uniqSW[idx - 1], uniqSW[idx]
+						local pieces = math.max(math.ceil((b - a) / maxSWStrip - 0.01), 1)
+						for piece = 1, pieces - 1 do
+							table.insert(subSW, a + (b - a) * piece / pieces)
+						end
+						table.insert(subSW, b)
+					end
+					uniqSW = subSW
+				end
+				swBounds = uniqSW
+			end
+
 			for _, sgn in { -1, 1 } do
 				local drawSide = (sgn < 0 and hasLeftSide) or (sgn > 0 and hasRightSide)
 				if not drawSide then
@@ -771,21 +830,24 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					continue
 				end
 				-- Badan trotoar mundur selebar effCurbW agar 0% overlap / 0% Z-fighting dengan kanstin
-				local walkInnerLat = sgn * (roadHalfWidth + effCurbW)
-				local outerLat = sgn * halfWidth
-				if math.abs(outerLat - walkInnerLat) > 0.02 then
+				local walkInnerLat = sgn * walkInnerAbs
+				if walkSpanAbs > 0.02 then
 					for i = 1, totalNumSegments do
 						local fa, fb = sliceCFrames[i], sliceCFrames[i + 1]
-						quad(
-							fa * Vector3.new(walkInnerLat, hSideTop, 0),
-							fa * Vector3.new(outerLat, hSideTop, 0),
-							fb * Vector3.new(outerLat, hSideTop, 0),
-							fb * Vector3.new(walkInnerLat, hSideTop, 0),
-							sidewalkColor,
-							sidewalkMaterial,
-							sidewalkMaterialVariant,
-							sideTotalThick
-						)
+						for bIdx = 1, #swBounds - 1 do
+							local b0 = sgn * swBounds[bIdx]
+							local b1 = sgn * swBounds[bIdx + 1]
+							quad(
+								fa * Vector3.new(b0, hSideTop, 0),
+								fa * Vector3.new(b1, hSideTop, 0),
+								fb * Vector3.new(b1, hSideTop, 0),
+								fb * Vector3.new(b0, hSideTop, 0),
+								sidewalkColor,
+								sidewalkMaterial,
+								sidewalkMaterialVariant,
+								sideTotalThick
+							)
+						end
 					end
 				end
 				-- Bibir Kanstin / Curb (1 warna Solid atau belang 2 warna Striped)
@@ -941,7 +1003,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					local mDashLen = swMarkCfg.length
 					local mDashGap = swMarkCfg.gap
 					local mPeriod = mDashLen + mDashGap
-					local yMark = hSideTop + 0.04
+					local yMark = hSideTop + 0.05
 
 					local function emitSWMark(pStart: Vector3, pEnd: Vector3, upVec: Vector3)
 						local segLen = (pEnd - pStart).Magnitude
@@ -1025,7 +1087,11 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 										continue
 									end
 									local dirUnit = (pb - pa) / segDist
-									emitSWMark(pa - dirUnit * 0.025, pb + dirUnit * 0.025, sliceCFrames[i].UpVector)
+									local padA = if i > 1 then 0.025 else 0
+									local padB = if i < totalNumSegments then 0.025 else 0
+									local upRaw = sliceCFrames[i].UpVector + sliceCFrames[i + 1].UpVector
+									local upVec = if upRaw.Magnitude > 1e-4 then upRaw.Unit else sliceCFrames[i].UpVector
+									emitSWMark(pa - dirUnit * padA, pb + dirUnit * padB, upVec)
 								end
 							end
 						end
@@ -1246,10 +1312,14 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						continue
 					end
 					local dirUnit = (pb - pa) / segDist
+					local padA = if i > 1 then 0.025 else 0
+					local padB = if i < totalNumSegments then 0.025 else 0
+					local upRaw = sliceCFrames[i].UpVector + sliceCFrames[i + 1].UpVector
+					local upVec = if upRaw.Magnitude > 1e-4 then upRaw.Unit else sliceCFrames[i].UpVector
 					emitMarkingPart(
-						pa - dirUnit * 0.025,
-						pb + dirUnit * 0.025,
-						sliceCFrames[i].UpVector,
+						pa - dirUnit * padA,
+						pb + dirUnit * padB,
+						upVec,
 						color,
 						mat,
 						markW,

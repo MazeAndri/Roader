@@ -227,6 +227,19 @@ function RoadMath.getEndpoints(segment: SegmentInfo): (Endpoint, Endpoint)
 	return RoadMath.getEndpoint(segment, "Blue"), RoadMath.getEndpoint(segment, "Red")
 end
 
+-- Jarak terjauh titik sudut jajar genjang pusat persimpangan sepanjang sumbu X (uX)
+-- dan sumbu Z (uZ) untuk sudut persimpangan tertentu. Dipakai untuk menjamin kotak
+-- persimpangan selalu lebih besar dari jajar genjangnya sehingga kedua jalan tidak
+-- pernah saling tabrakan/menyilang saat IntersectionAngle dibuat lancip (mis. 45° / 25°).
+function RoadMath.intersectionPinExtents(wZ: number, wX: number, angleDeg: number): (number, number)
+	local rad = math.rad(math.clamp(angleDeg, 25, 155))
+	local sinA = math.sin(rad)
+	local absCosA = math.abs(math.cos(rad))
+	local pinX = (wZ * 0.5 + wX * 0.5 * absCosA) / sinA
+	local pinZ = (wX * 0.5 + wZ * 0.5 * absCosA) / sinA
+	return pinX, pinZ
+end
+
 -- The endpoint ids a segment has
 function RoadMath.endpointIds(segment: SegmentInfo): { EndpointId }
 	if segment.Kind == "Intersection" then

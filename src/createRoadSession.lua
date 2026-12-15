@@ -195,7 +195,7 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so RoadHelper works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "2.5.0"
+local ROADER_GEN_VERSION = "2.5.1"
 
 -- Memastikan ProceduralModel memakai generator Roader v2.4 (3 zona marka Center/Side/Edge, Kanstin/Curb belang 2 warna, Trotoar Marker + Nat Beton, serta Road/Sidewalk Color & Material).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
@@ -709,6 +709,45 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		EndId: RoadMath.EndpointId,
 	}
 
+	-- Hitung lebar total Z & X dari sebuah model Intersection (termasuk 2*SidewalkWidth)
+	local function getIntersectionWidths(model: Model): (number, number)
+		local sw = (model:GetAttribute("SidewalkWidth") :: number?) or 8
+		local wZ = ((model:GetAttribute("LaneCountZ") :: number?) or 2)
+			* ((model:GetAttribute("LaneWidthZ") :: number?) or 24) + 2 * sw
+		local wX = ((model:GetAttribute("LaneCountX") :: number?) or 2)
+			* ((model:GetAttribute("LaneWidthX") :: number?) or 24) + 2 * sw
+		return wZ, wX
+	end
+
+	-- Sesuaikan Size.X & Size.Z Intersection terhadap perubahan IntersectionAngle agar
+	-- jajar genjang pusat tidak pernah melampaui ujung keluar (mencegah jalan saling tabrakan
+	-- saat sudut lancip seperti 65°/45°/25° dan otomatis menyusut rapi saat kembali ke 90°).
+	local function applyIntersectionAngleAndSize(
+		model: Model,
+		newAngleDeg: number,
+		extraXOverride: number?,
+		extraZOverride: number?
+	)
+		local clampedAngle = math.clamp(newAngleDeg, 25, 155)
+		local wZ, wX = getIntersectionWidths(model)
+		local crossing = math.max((model:GetAttribute("CrossingWidth") :: number?) or 0, 0)
+		local oldAngleVal = model:GetAttribute("IntersectionAngle")
+		local oldAngle = if typeof(oldAngleVal) == "number" then oldAngleVal else 90
+		local size = (model :: any).Size :: Vector3
+
+		local oldPinX, oldPinZ = RoadMath.intersectionPinExtents(wZ, wX, oldAngle)
+		local minExtra = 2 * crossing + 16
+		local defaultExtra = 2 * crossing + 32
+		local curExtraX = size.X - 2 * oldPinX
+		local curExtraZ = size.Z - 2 * oldPinZ
+		local extraX = extraXOverride or (if curExtraX < minExtra then defaultExtra else curExtraX)
+		local extraZ = extraZOverride or (if curExtraZ < minExtra then defaultExtra else curExtraZ)
+
+		local newPinX, newPinZ = RoadMath.intersectionPinExtents(wZ, wX, clampedAngle)
+		model:SetAttribute("IntersectionAngle", clampedAngle)
+		;(model :: any).Size = Vector3.new(2 * newPinX + extraX, size.Y, 2 * newPinZ + extraZ)
+	end
+
 	-- Re-seat each connected road end onto its (possibly moved) exit
 	local function reseatConnectedEnds(model: Model, connected: { IntersectionConnection })
 		local info = RoadMath.getSegmentInfo(model)
@@ -724,6 +763,19 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				end)
 				if not ok then
 					warn("RoadHelper: Connected road follow failed: " .. tostring(err))
+				end
+				-- Jika jalan tersambung terlalu pendek dan terbentur MIN_LENGTH saat persimpangan
+				-- melebar, geser modelnya keluar jika ujung jauhnya terbuka agar tidak menembus perempatan.
+				local updatedEnd = resolveEndpoint(conn.Ref)
+				if updatedEnd then
+					local gap = exit.WorldCFrame.Position - updatedEnd.WorldCFrame.Position
+					if gap.Magnitude > 0.1 then
+						local farId: RoadMath.EndpointId = if conn.Ref.Id == "Blue" then "Red" else "Blue"
+						local farEnd = RoadMath.getEndpoint(updatedEnd.Segment, farId)
+						if not partnerOfEndpoint(farEnd) then
+							conn.Ref.Model:PivotTo(conn.Ref.Model:GetPivot() + gap)
+						end
+					end
 				end
 				alignEndFaceToMate(conn.Ref, exit)
 			end
@@ -1254,6 +1306,8 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		Model: Model,
 		StartPivot: CFrame,
 		StartAngle: number,
+		StartExtraX: number,
+		StartExtraZ: number,
 		Connected: { IntersectionConnection },
 	}? = nil
 
@@ -1262,12 +1316,23 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		if not selected or selected.Segment.Kind ~= "Intersection" then
 			return
 		end
+		local model = selected.Segment.Model
+		ensureRoaderGenerator(model, "Intersection")
 		local connected = collectIntersectionConnections(selected.Segment)
-		local startAngle = selected.Segment.Model:GetAttribute("IntersectionAngle")
+		local startAngleVal = model:GetAttribute("IntersectionAngle")
+		local startAngle = if typeof(startAngleVal) == "number" then startAngleVal else 90
+		local wZ, wX = getIntersectionWidths(model)
+		local crossing = math.max((model:GetAttribute("CrossingWidth") :: number?) or 0, 0)
+		local pinX, pinZ = RoadMath.intersectionPinExtents(wZ, wX, startAngle)
+		local sz = (model :: any).Size :: Vector3
+		local minExtra = 2 * crossing + 16
+		local defaultExtra = 2 * crossing + 32
 		intersectionDrag = {
-			Model = selected.Segment.Model,
-			StartPivot = selected.Segment.Model:GetPivot(),
-			StartAngle = if typeof(startAngle) == "number" then startAngle else 90,
+			Model = model,
+			StartPivot = model:GetPivot(),
+			StartAngle = startAngle,
+			StartExtraX = if sz.X - 2 * pinX < minExtra then defaultExtra else sz.X - 2 * pinX,
+			StartExtraZ = if sz.Z - 2 * pinZ < minExtra then defaultExtra else sz.Z - 2 * pinZ,
 			Connected = connected,
 		}
 		gestureActive = true
@@ -1665,7 +1730,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				end
 				local newAngle = math.clamp(math.round((state.StartAngle + deltaDegrees) * 10) / 10, 25, 155)
 				if state.Model:GetAttribute("IntersectionAngle") ~= newAngle then
-					state.Model:SetAttribute("IntersectionAngle", newAngle)
+					applyIntersectionAngleAndSize(state.Model, newAngle, state.StartExtraX, state.StartExtraZ)
 					reseatConnectedEnds(state.Model, state.Connected)
 				end
 				changeSignal:Fire()
@@ -1906,8 +1971,20 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			AutoProps = (m:GetAttribute("AutoProps") :: string?) or "None",
 			PropSpacing = (m:GetAttribute("PropSpacing") :: number?) or 40,
 			IntersectionAngle = (m:GetAttribute("IntersectionAngle") :: number?) or 90,
-			CornerRadius = math.round((selected.Segment.Size.X - selected.Segment.Width
-				- 2 * ((m:GetAttribute("CrossingWidth") :: number?) or 0)) * 50) / 100,
+			CornerRadius = (function()
+				if selected.Segment.Kind == "Intersection" then
+					local angDeg = (m:GetAttribute("IntersectionAngle") :: number?) or 90
+					local pinX = RoadMath.intersectionPinExtents(
+						selected.Segment.Width,
+						selected.Segment.WidthX or selected.Segment.Width,
+						angDeg
+					)
+					return math.max(0, math.round((selected.Segment.Size.X - 2 * pinX
+						- 2 * ((m:GetAttribute("CrossingWidth") :: number?) or 0)) * 50) / 100)
+				end
+				return math.round((selected.Segment.Size.X - selected.Segment.Width
+					- 2 * ((m:GetAttribute("CrossingWidth") :: number?) or 0)) * 50) / 100
+			end)(),
 			CrossingWidth = (m:GetAttribute("CrossingWidth") :: number?) or 0,
 		} :: any
 	end
@@ -1946,7 +2023,11 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			else nil
 		beginRecording("Edit Road")
 		ensureRoaderGenerator(selected.Segment.Model, selected.Segment.Kind)
-		selected.Segment.Model:SetAttribute(name, value)
+		if selected.Segment.Kind == "Intersection" and name == "IntersectionAngle" and typeof(value) == "number" then
+			applyIntersectionAngleAndSize(selected.Segment.Model, value)
+		else
+			selected.Segment.Model:SetAttribute(name, value)
+		end
 		pcall(function()
 			(selected.Segment.Model :: any):ForceGeneration()
 		end)
@@ -1983,17 +2064,18 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				return wZ, wX
 			end
 			local connections = collectIntersectionConnections(selected.Segment)
+			local curAngleVal = model:GetAttribute("IntersectionAngle")
+			local curAngle = if typeof(curAngleVal) == "number" then curAngleVal else 90
 			beginRecording("Resize Intersection")
+			ensureRoaderGenerator(model, "Intersection")
 			if name == "CornerRadius" then
-				-- The corner curve radius maps to box size: each side of a
-				-- road gets one radius' worth of excess space (on top of any
-				-- crosswalk allocation), so the corner fillets come out at
-				-- (about) the requested radius
+				-- The corner curve radius maps to box size beyond the skewed parallelogram's pin extents
 				local crossing = (model:GetAttribute("CrossingWidth") :: number?) or 0
 				local margin = 2 * math.max(value, 0) + 2 * math.max(crossing, 0)
 				local wZ, wX = roadWidths()
+				local pinX, pinZ = RoadMath.intersectionPinExtents(wZ, wX, curAngle)
 				local size = (model :: any).Size :: Vector3
-				;(model :: any).Size = Vector3.new(wZ + margin, size.Y, wX + margin)
+				;(model :: any).Size = Vector3.new(2 * pinX + margin, size.Y, 2 * pinZ + margin)
 			elseif name == "CrossingWidth" then
 				-- Crosswalks claim space at both ends of each road, so the
 				-- box grows by twice the width change on both axes
@@ -2006,6 +2088,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			else
 				local attrName = if name == "SidewalkWidth" then "SidewalkWidth" else name .. axis
 				local oldWZ, oldWX = roadWidths()
+				local oldPinX, oldPinZ = RoadMath.intersectionPinExtents(oldWZ, oldWX, curAngle)
 				if name == "SidewalkWidth" then
 					local prevSW = (model:GetAttribute("SidewalkWidth") :: number?) or 0
 					if value > 0 then
@@ -2016,9 +2099,13 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				end
 				model:SetAttribute(attrName, value)
 				local newWZ, newWX = roadWidths()
+				local newPinX, newPinZ = RoadMath.intersectionPinExtents(newWZ, newWX, curAngle)
 				local size = (model :: any).Size :: Vector3
-				-- The Z road spans across the box's X extent and vice versa
-				;(model :: any).Size = Vector3.new(size.X + (newWZ - oldWZ), size.Y, size.Z + (newWX - oldWX))
+				;(model :: any).Size = Vector3.new(
+					size.X + 2 * (newPinX - oldPinX),
+					size.Y,
+					size.Z + 2 * (newPinZ - oldPinZ)
+				)
 			end
 			reseatConnectedEnds(model, connections)
 			finishRecording()

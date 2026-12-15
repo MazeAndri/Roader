@@ -607,4 +607,16 @@ return function(t: TestTypes.TestContext)
 		local solWide = RoadMath.solveMove(seg, "Red", wide)
 		t.expect(solWide.Size.X > WIDTH + 9).toBe(true)
 	end)
+
+	t.test("intersectionPinExtents: matches half-widths at 90 deg and expands at acute angles", function()
+		local px90, pz90 = RoadMath.intersectionPinExtents(50, 50, 90)
+		t.expect(math.abs(px90 - 25) < 1e-4).toBe(true)
+		t.expect(math.abs(pz90 - 25) < 1e-4).toBe(true)
+
+		local px45, pz45 = RoadMath.intersectionPinExtents(50, 50, 45)
+		local expected45 = (25 + 25 * math.cos(math.rad(45))) / math.sin(math.rad(45))
+		t.expect(math.abs(px45 - expected45) < 1e-3).toBe(true)
+		t.expect(math.abs(pz45 - expected45) < 1e-3).toBe(true)
+		t.expect(px45 > 60).toBe(true)
+	end)
 end
