@@ -35,7 +35,9 @@ local isActive = false
 local selectedEp: RoadNetwork.EndpointRef? = nil
 local ui: RoaderUI.RoaderUI? = nil
 local gizmos: GizmoController.GizmoController? = nil
-local mouseConn: RBXScriptConnection? = nil
+local mouseDownConn: RBXScriptConnection? = nil
+local mouseMoveConn: RBXScriptConnection? = nil
+local mouseUpConn: RBXScriptConnection? = nil
 local undoConn: RBXScriptConnection? = nil
 local redoConn: RBXScriptConnection? = nil
 
@@ -68,9 +70,17 @@ local function closeSession()
 	selectedEp = nil
 	toggleBtn:SetActive(false)
 
-	if mouseConn then
-		mouseConn:Disconnect()
-		mouseConn = nil
+	if mouseDownConn then
+		mouseDownConn:Disconnect()
+		mouseDownConn = nil
+	end
+	if mouseMoveConn then
+		mouseMoveConn:Disconnect()
+		mouseMoveConn = nil
+	end
+	if mouseUpConn then
+		mouseUpConn:Disconnect()
+		mouseUpConn = nil
 	end
 	if undoConn then
 		undoConn:Disconnect()
@@ -244,25 +254,28 @@ local function openSession()
 	})
 
 	local mouse = plugin:GetMouse()
-	mouseConn = mouse.Button1Down:Connect(function()
+	mouseDownConn = mouse.Button1Down:Connect(function()
 		if not isActive or not gizmos then
 			return
 		end
-		-- Tunda 1 frame kecil agar event MouseButton1Down pada Handles/Adornment sempat menandai interaksi
-		local ray = mouse.UnitRay
-		local mx, my = mouse.X, mouse.Y
-		task.defer(function()
-			if not isActive or not gizmos then
-				return
-			end
-			if ui and ui:IsPointOverUI(mx, my) then
-				return
-			end
-			if gizmos:IsInteracting() then
-				return
-			end
-			gizmos:HandleMouseClick(ray)
-		end)
+		if ui and ui:IsPointOverUI(mouse.X, mouse.Y) then
+			return
+		end
+		gizmos:HandleMouseDown(mouse.UnitRay, mouse.X, mouse.Y)
+	end)
+
+	mouseMoveConn = mouse.Move:Connect(function()
+		if not isActive or not gizmos or not gizmos:IsInteracting() then
+			return
+		end
+		gizmos:HandleMouseMove(mouse.UnitRay, mouse.X, mouse.Y)
+	end)
+
+	mouseUpConn = mouse.Button1Up:Connect(function()
+		if not isActive or not gizmos then
+			return
+		end
+		gizmos:HandleMouseUp()
 	end)
 
 	-- Segarkan gizmo & UI otomatis ketika user menekan Ctrl+Z / Ctrl+Y

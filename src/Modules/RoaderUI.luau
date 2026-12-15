@@ -373,7 +373,7 @@ function RoaderUI.new(callbacks: UICallbacks): RoaderUI
 	titleLbl.TextSize = 15
 	titleLbl.TextColor3 = THEME.Text
 	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
-	titleLbl.Text = "ROADER  v1.0"
+	titleLbl.Text = "ROADER  v1.1"
 	titleLbl.Parent = header
 
 	local helpBtn = Instance.new("TextButton")
@@ -447,8 +447,10 @@ function RoaderUI.new(callbacks: UICallbacks): RoaderUI
 	statusLbl.TextSize = 11
 	statusLbl.TextWrapped = true
 	statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+	statusLbl.TextYAlignment = Enum.TextYAlignment.Top
+	statusLbl.LineHeight = 1.1
 	statusLbl.TextColor3 = THEME.Text
-	statusLbl.Text = "Click a blue node sphere to edit an endpoint, or add a new road segment below."
+	statusLbl.Text = "Click or drag any node ball freely like a Part, or add a new road segment below."
 	statusLbl.Parent = statusCard
 	self._statusLbl = statusLbl
 	self._statusCard = statusCard
@@ -762,7 +764,7 @@ function RoaderUI:SetSelectedEndpoint(ep: RoadNetwork.EndpointRef?)
 	if not ep then
 		self._idleWrap.Visible = true
 		self._editWrap.Visible = false
-		self._statusLbl.Text = "Click a blue node sphere in the viewport to edit, or add a new road segment below."
+		self._statusLbl.Text = "Click or drag any node ball freely like a Part, or add a new road segment below."
 		return
 	end
 
@@ -770,7 +772,7 @@ function RoaderUI:SetSelectedEndpoint(ep: RoadNetwork.EndpointRef?)
 	self._editWrap.Visible = true
 	local stateTag = if ep.IsConnected then "Connected node" else "Open endpoint"
 	self._statusLbl.Text = string.format(
-		"%s selected (%s • %s).\nDrag arrows to move, rings to rotate, or click yellow/white cones to extend.",
+		"%s (%s • %s).\nDrag the center ball freely like a Part, arrows to move on axis, rings to rotate, or cones to extend.",
 		stateTag,
 		ep.Model.Name,
 		ep.Slot
