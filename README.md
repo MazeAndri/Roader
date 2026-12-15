@@ -27,7 +27,7 @@ Roader relies on Roblox Studio's **`ProceduralModel`** instance. Before using th
 ## Installation
 
 ### Roblox Creator Store (Free)
-Install **Roader** directly for free from the Roblox Creator Store.
+Install **Roader** directly for free from the [Roblox Creator Store](https://create.roblox.com/store/asset/124928101201987).
 
 ### Build Locally from Source
 ```powershell
