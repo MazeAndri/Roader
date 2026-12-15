@@ -1,6 +1,6 @@
 --!strict
 --[[
-	createRoadSession: The active RoadHelper tool session.
+	createRoadSession: Active Roader tool session (derived from stravant/roblox-roadhelper, MIT).
 
 	Mounts a DraggerFramework DraggerToolComponent with a custom handle list:
 	- EndpointPickHandles: on-demand endpoint picking under the cursor
@@ -213,7 +213,7 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 }
 
 -- Build a brand new segment from the generator templates packaged inside the
--- plugin, so RoadHelper works even in a place with no road segments yet.
+-- plugin, so Roader works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
 local ROADER_GEN_VERSION = "2.8.5"
 
@@ -587,14 +587,14 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		if activeRecording then
 			return
 		end
-		activeRecordingName = "RoadHelper " .. name
-		local recording = ChangeHistoryService:TryBeginRecording("RoadHelper " .. name)
+		activeRecordingName = "Roader " .. name
+		local recording = ChangeHistoryService:TryBeginRecording("Roader " .. name)
 		if not recording then
 			-- Without a recording every individual property change gets auto
 			-- committed as its own undo waypoint, fragmenting undo. This
 			-- happens when some other plugin (or a previous error) left a
 			-- recording dangling; nothing we can do but flag it clearly.
-			warn("RoadHelper: Couldn't begin an undo recording (another recording is in progress). " ..
+			warn("Roader: Couldn't begin an undo recording (another recording is in progress). " ..
 				"Undo will be fragmented for this gesture. If this persists, restarting Studio clears stuck recordings.")
 		end
 		activeRecording = recording :: any
@@ -830,7 +830,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 					applySolutionToRef(conn.Ref, RoadMath.solveMove(roadInfo, conn.Ref.Id, exit.WorldCFrame.Position))
 				end)
 				if not ok then
-					warn("RoadHelper: Connected road follow failed: " .. tostring(err))
+					warn("Roader: Connected road follow failed: " .. tostring(err))
 				end
 				-- Jika jalan tersambung terlalu pendek dan terbentur MIN_LENGTH saat persimpangan
 				-- melebar, geser modelnya keluar jika ujung jauhnya terbuka agar tidak menembus perempatan.
@@ -998,7 +998,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 					applySolutionToRef(target, RoadMath.solveMove(info, target.Id, newWorldPosition))
 				end)
 				if not ok then
-					warn("RoadHelper: Endpoint move failed: " .. tostring(err))
+					warn("Roader: Endpoint move failed: " .. tostring(err))
 				end
 			end
 		end
@@ -1101,7 +1101,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				target.Ref.Model:SetAttribute(name, newValue)
 			end)
 			if not ok then
-				warn("RoadHelper: Angle change failed: " .. tostring(err))
+				warn("Roader: Angle change failed: " .. tostring(err))
 			end
 		end
 		changeSignal:Fire()
@@ -1162,7 +1162,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			newModel = createFallbackSegmentModel(kind)
 		end
 		if not newModel then
-			warn(`RoadHelper: No {kind} road segment available to use as a template.`)
+			warn(`Roader: No {kind} road segment available to use as a template.`)
 			return nil, nil
 		end
 
@@ -1230,7 +1230,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 					applySolution(newModel, RoadMath.solveMove(info, farId, target))
 				end)
 				if not ok then
-					warn("RoadHelper: Straight extension failed: " .. tostring(err))
+					warn("Roader: Straight extension failed: " .. tostring(err))
 				end
 			end
 		end
@@ -1256,7 +1256,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			newModel = createFallbackSegmentModel("Intersection")
 		end
 		if not newModel then
-			warn("RoadHelper: No RoadIntersection available to use as a template.")
+			warn("Roader: No RoadIntersection available to use as a template.")
 			return nil
 		end
 		for name, value in sourceModel:GetAttributes() do
@@ -1367,7 +1367,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 					applySolutionToRef(ix.SourceRef, RoadMath.solveMove(roadInfo, ix.SourceRef.Id, exit.WorldCFrame.Position))
 				end)
 				if not ok then
-					warn("RoadHelper: Intersection placement failed: " .. tostring(err))
+					warn("Roader: Intersection placement failed: " .. tostring(err))
 				end
 			end
 			changeSignal:Fire()
@@ -1390,7 +1390,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				applySolutionToRef(ref, RoadMath.solveMove(info, ref.Id, worldPosition))
 			end)
 			if not ok then
-				warn("RoadHelper: Segment placement failed: " .. tostring(err))
+				warn("Roader: Segment placement failed: " .. tostring(err))
 			end
 		end
 		if addDragOriginalAdjust then
@@ -1658,7 +1658,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		end
 		if not newModel then
 			finishRecording()
-			warn(`RoadHelper: No {kind} road segment available to use as a template.`)
+			warn(`Roader: No {kind} road segment available to use as a template.`)
 			return
 		end
 		if presetAttributes then
@@ -1990,7 +1990,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		DraggerSchema = schema,
 		DraggerSettings = {
 			AllowDragSelect = false,
-			AnalyticsName = "RoadHelper",
+			AnalyticsName = "Roader",
 			HandlesList = handlesList,
 		},
 	})
@@ -2955,7 +2955,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		end
 		if not newModel then
 			finishRecording()
-			warn("RoadHelper: No RoadIntersection available to use as a template.")
+			warn("Roader: No RoadIntersection available to use as a template.")
 			return
 		end
 		if presetAttributes then

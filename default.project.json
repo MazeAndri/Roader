@@ -1,5 +1,5 @@
 {
-	"name": "Roader v2.0",
+	"name": "Roader",
 	"globIgnorePaths": [
 		"**/*.spec.lua"
 	],

@@ -1,7 +1,82 @@
+# Roader License & Third-Party Notices
+
+Roader is a derivative work built on top of open-source software (principally
+`stravant/roblox-roadhelper` under the MIT License) combined with substantial
+original additions, generators, UI, and tooling by Andri (`Roader`).
+
+Both sections below apply to this repository and all distributed builds
+(`Roader.rbxmx`).
+
+================================================================================
+SECTION 1 — ROADER ORIGINAL ADDITIONS & MODIFICATIONS
+(Non-Commercial / No-Resale Plugin License)
+================================================================================
+
+Copyright (c) 2026 Andri (Roader)
+
+This license governs all original code, procedural generators (including
+`BridgeRoadGenerator` and civil pillar/arch/abutment systems), UI redesigns,
+markings/sidewalk/thickness-taper extensions, terrain tools, assets, icons,
+and modifications authored for Roader.
+
+YOU ARE FREE TO:
+1. Use Roader (including its generated and baked 3D roads, bridges, sidewalks,
+   and terrain edits) in personal AND commercial Roblox experiences/games
+   without royalty or restriction. All 3D map geometry you create using Roader
+   belongs 100% to you.
+2. Download, study, modify, and upgrade the Roader source code for personal,
+   educational, or internal team/studio use.
+
+YOU MAY NOT:
+1. Sell, resell, sublicense, or redistribute Roader (or any modified build
+   containing Roader's original additions) as a paid plugin, paid asset pack,
+   or commercial tool on the Roblox Creator Store or any other marketplace
+   without prior written permission from the author.
+2. Re-upload Roader (as-is or lightly modified) to the Roblox Creator Store
+   as a competing plugin listing without prior written permission.
+3. Remove or obscure this License or the MIT/Apache notices in Section 2.
+
+THE ROADER ADDITIONS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+
+================================================================================
+SECTION 2 — ORIGINAL BASE SOFTWARE (MIT LICENSE — PRESERVED)
+================================================================================
+
+Roader is derived from `stravant/roblox-roadhelper` by Mark Langen (@stravant).
+The original MIT License below remains in full force for all portions derived
+from `stravant/roblox-roadhelper`:
+
 Copyright 2025 Mark Langen (@stravant)
 
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
+SECTION 3 — BUNDLED THIRD-PARTY PACKAGES
+================================================================================
+
+- stravant/draggerframework, stravant/draggerschemacore,
+  stravant/create-shared-toolbar (Copyright 2023 Mark Langen),
+  stravant/goodsignal (Copyright 2021 Mark Langen) — MIT License
+- jsdotlua/react, react-roblox, react-reconciler, roact-compat, scheduler,
+  shared, luau-polyfill & utilities (Copyright 2020-2023 Roblox Corporation)
+  — MIT License
+- jsdotlua/promise (Copyright 2019 Eryn L. K.) — MIT License
+- roblox/roact (Copyright Roblox Corporation) — Apache License 2.0
