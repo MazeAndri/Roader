@@ -4,8 +4,7 @@ local Signal = require(script.Parent.Packages.Signal)
 -- Use the toolbar combiner?
 local COMBINE_TOOLBAR = false
 
--- Ganti asset ID di bawah dengan ID icon Roader (dari assets/roader_icon_toolbar_256.png) setelah di-upload ke Roblox Creator Hub
-local RIBBON_ICON = "rbxassetid://91859831703000"
+local RIBBON_ICON = "rbxassetid://130046325660251"
 local TOOLTIP = "Activate Roader — Procedural Road, Bridge, Solid Thickness & Sidewalk Builder."
 
 local setButtonActive: (active: boolean) -> () = nil
