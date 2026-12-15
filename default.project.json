@@ -1,0 +1,18 @@
+{
+	"name": "Roader v2.0",
+	"globIgnorePaths": [
+		"**/*.spec.lua"
+	],
+	"tree": {
+		"$className": "Folder",
+		"Src": {
+			"$path": "src"
+		},
+		"Packages": {
+			"$path": "Packages"
+		},
+		"Loader": {
+			"$path": "loader.server.lua"
+		}
+	}
+}
