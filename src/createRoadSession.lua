@@ -216,7 +216,7 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so RoadHelper works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "2.8.1"
+local ROADER_GEN_VERSION = "2.8.2"
 
 -- Memastikan ProceduralModel memakai generator Roader v2.4 (3 zona marka Center/Side/Edge, Kanstin/Curb belang 2 warna, Trotoar Marker + Nat Beton, serta Road/Sidewalk Color & Material).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
@@ -2206,7 +2206,12 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			BridgeRailing = (m:GetAttribute("BridgeRailing") :: string?) or "Barrier",
 			BridgePillarStyle = (function()
 				local ps = (m:GetAttribute("BridgePillarStyle") :: string?) or "Pier"
-				return if ps == "Columns" then "Pier" else ps
+				if ps == "Columns" then
+					return "Pier"
+				elseif ps == "SlabPile" then
+					return "Arch"
+				end
+				return ps
 			end)(),
 			BridgePillarShape = (m:GetAttribute("BridgePillarShape") :: string?) or "Round",
 			BridgePillarCount = (m:GetAttribute("BridgePillarCount") :: number?) or 2,

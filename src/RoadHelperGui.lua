@@ -498,7 +498,7 @@ local BRIDGE_RAILINGS = { "Barrier", "Metal", "None" }
 local BRIDGE_PILLAR_STYLES = {
 	{ Id = "Pier", Label = "Pier" },
 	{ Id = "Cutwater", Label = "Cutwater" },
-	{ Id = "SlabPile", Label = "SlabPile" },
+	{ Id = "Arch", Label = "Arch" },
 	{ Id = "None", Label = "None" },
 }
 local BRIDGE_PILLAR_SHAPES = { "Round", "Square" }
@@ -520,7 +520,7 @@ local function BridgePanel(props: {
 	local pillarShape: string = s.BridgePillarShape or "Round"
 	local hasSuperstructure = style ~= "Girder"
 	local hasPillars = pillarStyle ~= "None"
-	local isMultiColCapable = hasPillars and pillarStyle ~= "Cutwater"
+	local isMultiColCapable = pillarStyle == "Pier"
 
 	local styleChips: { [string]: any } = {}
 	for idx, item in BRIDGE_STYLES do
@@ -642,7 +642,7 @@ local function BridgePanel(props: {
 		PillarLabel = e(FieldSubLabel, { Text = "Support Pillars", LayoutOrder = nextOrder() }),
 		PillarRow = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "<b>Pier</b>: tapered pier cap + bearings + 1 to 6 round/square columns.\n<b>Cutwater</b>: solid river wall pier with rounded cutwater noses + pile cap &amp; pile group.\n<b>SlabPile</b>: slim beam cap + pile columns.\n<b>None</b>: floating span.",
+				HelpRichText = "<b>Pier</b>: tapered pier cap + bearings + 1 to 6 round/square columns.\n<b>Cutwater</b>: solid river wall pier with rounded cutwater noses + pile cap &amp; pile group.\n<b>Arch</b>: solid viaduct arch vaults &amp; curved haunches under the deck.\n<b>None</b>: floating span.",
 			}),
 			LayoutOrder = nextOrder(),
 			Subject = e(SegmentedTrack, { Children = pillarChips }),

@@ -238,8 +238,11 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local bridgeStructMat = resolveMaterial(attributes.BridgeStructureMaterial, Enum.Material.Metal)
 		local bridgeRailing = if type(attributes.BridgeRailing) == "string" then attributes.BridgeRailing else "Barrier"
 		local rawPillarStyle = if type(attributes.BridgePillarStyle) == "string" then attributes.BridgePillarStyle else "Pier"
-		-- Kompatibilitas v2.8.0: "Columns" otomatis dipetakan ke gaya "Pier" baru yang mendukung 1..6 tiang bulat/kotak
-		local pillarStyle = if rawPillarStyle == "Columns" then "Pier" else rawPillarStyle
+		-- Kompatibilitas versi sebelumnya: "Columns" -> "Pier", "SlabPile" -> "Arch"
+		local pillarStyle = if rawPillarStyle == "Columns"
+			then "Pier"
+			elseif rawPillarStyle == "SlabPile" then "Arch"
+			else rawPillarStyle
 		local pillarShape = if type(attributes.BridgePillarShape) == "string" then attributes.BridgePillarShape else "Round"
 		local pillarCount = math.clamp(if type(attributes.BridgePillarCount) == "number" then math.round(attributes.BridgePillarCount) else 2, 1, 6)
 		local pillarWidth = math.clamp(if type(attributes.BridgePillarWidth) == "number" then attributes.BridgePillarWidth else 4.5, 1.5, 30)
@@ -1063,9 +1066,10 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		end
 
 		------------------------------------------------------------------------
-		-- 6. PILAR BAWAH (PIER / CUTWATER / SLABPILE / NONE)
+		-- 6. PILAR BAWAH (PIER / CUTWATER / ARCH / NONE)
 		-- Mendukung bentuk Round (bulat) / Square (kotak), jumlah tiang 1..6,
-		-- diameter/lebar tiang custom, Tapered PierCap (WedgePart), & Bearing pads!
+		-- diameter/lebar tiang custom, Tapered PierCap (WedgePart), Bearing pads,
+		-- serta jembatan lengkung bawah (Arch Viaduct) antar pilar!
 		------------------------------------------------------------------------
 		if pillarStyle ~= "None" then
 			local capW = math.max(width - 2.0, 4)
@@ -1266,47 +1270,46 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						end
 					end
 
-				elseif pillarStyle == "SlabPile" then
-					-- Gaya Slab on Pile (Foto 4 kanan): balok pile-cap ramping menyatu + deretan tiang pancang bulat/kotak
-					local capH = math.min(1.8, avail * 0.18)
-					local footH = math.min(1.2, avail * 0.14)
-					local shaftH = math.max(avail - capH - footH, 0.4)
-					local maxDiamByCap = (capW - 1.2) / math.max(pillarCount, 1) * 0.85
-					local colDiam = math.clamp(pillarWidth, 1.5, math.max(1.5, maxDiamByCap))
-					local capDepth = math.max(colDiam + 1.2, 3.2)
+				elseif pillarStyle == "Arch" then
+					-- Gaya Arch Viaduct: pilar pejal + pelat impost + tapak pondasi; lengkungan arch antar pilar dibangun sesudah loop pilar
+					local pierThick = math.clamp(pillarWidth, 2.0, math.min(pillarSpacing * 0.42, 18))
+					local archW = math.max(width - 1.2, 4)
+					local footH = math.min(2.2, avail * 0.18)
+					local shaftH = math.max(avail - footH, 0.5)
 
-					-- Bantalan tipis + balok pile-cap datar ramping
-					local bearingH = 0.3
-					for _, bx in beamXs do
-						if math.abs(bx) <= capW * 0.5 - 0.5 then
-							local brg = createPart("BridgeBearing", bearingColor, Enum.Material.Metal, Vector3.new(1.8, bearingH, math.min(1.8, capDepth * 0.6)), CFrame.new(bx, yTop - bearingH * 0.5, pz))
-							brg.Parent = targetContainer
-						end
-					end
-					local beamCapH = math.max(capH - bearingH, 0.6)
-					local cap = createPart(
-						"BridgePierCap",
+					local shaft = createPart(
+						"BridgePillar",
 						pillarColor,
 						pillarMat,
-						Vector3.new(capW, beamCapH, capDepth),
-						CFrame.new(0, yTop - bearingH - beamCapH * 0.5, pz)
+						Vector3.new(archW, shaftH, pierThick),
+						CFrame.new(0, yBot + footH + shaftH * 0.5, pz)
 					)
-					cap.Parent = targetContainer
+					shaft.Parent = targetContainer
 
-					local outerColX = if pillarCount == 1 then 0 else math.max(capW * 0.5 - colDiam * 0.75 - 0.6, 0.5)
-					for c = 0, pillarCount - 1 do
-						local frac = if pillarCount == 1 then 0.5 else c / (pillarCount - 1)
-						local cx = if pillarCount == 1 then 0 else (-outerColX + frac * (2 * outerColX))
-						if pillarShape == "Square" then
-							local col = createPart("BridgePillar", pillarColor, pillarMat, Vector3.new(colDiam, shaftH, colDiam), CFrame.new(cx, yBot + footH + shaftH * 0.5, pz))
-							col.Parent = targetContainer
-							local ft = createPart("BridgePillarFooting", footingColor, pillarMat, Vector3.new(colDiam + 1.0, footH, colDiam + 1.0), CFrame.new(cx, yBot + footH * 0.5, pz))
-							ft.Parent = targetContainer
-						else
-							emitBeam(targetContainer, "BridgePillar", Vector3.new(cx, yBot + footH, pz), Vector3.new(cx, yTop - capH, pz), colDiam, colDiam, pillarColor, pillarMat, true)
-							emitBeam(targetContainer, "BridgePillarFooting", Vector3.new(cx, yBot, pz), Vector3.new(cx, yBot + footH, pz), colDiam + 1.1, colDiam + 1.1, footingColor, pillarMat, true)
-						end
+					-- Pelat pinggang/impost dekoratif di tempat lengkungan bertemu badan pilar
+					local impostH = math.min(0.9, shaftH * 0.12)
+					local estSpan = if #pillarZs > 1 then math.abs(pillarZs[2] - pillarZs[1]) - pierThick else math.max(length * 0.5, 16)
+					local archRiseEst = math.clamp(estSpan * 0.34, 2.5, math.max(2.5, shaftH * 0.72))
+					local ySpring = yTop - archRiseEst
+					if ySpring > yBot + footH + 1.2 and impostH > 0.25 then
+						local impost = createPart(
+							"BridgeArchImpost",
+							footingColor,
+							pillarMat,
+							Vector3.new(archW + 1.0, impostH, pierThick + 1.1),
+							CFrame.new(0, ySpring, pz)
+						)
+						impost.Parent = targetContainer
 					end
+
+					local foot = createPart(
+						"BridgePillarFooting",
+						footingColor,
+						pillarMat,
+						Vector3.new(archW + 2.2, footH, pierThick + 2.4),
+						CFrame.new(0, yBot + footH * 0.5, pz)
+					)
+					foot.Parent = targetContainer
 
 				else
 					-- Gaya Pier (Foto 3 & Foto 4 kiri): Tapered PierCap miring + Bearing pads + 1..6 tiang Round (bulat) atau Square (kotak)
@@ -1394,6 +1397,168 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 
 				if idx % 6 == 0 then
 					parameters:Pause()
+				end
+			end
+
+			-- Lengkungan Arch bawah dek (spandrel solid + kurva bawah mulus memakai WedgePart terbalik + list tepi arch)
+			if pillarStyle == "Arch" then
+				local pierThick = math.clamp(pillarWidth, 2.0, math.min(pillarSpacing * 0.42, 18))
+				local halfPierT = pierThick * 0.5
+				local archW = math.max(width - 1.2, 4)
+				local yCrown = bottom - girderDepth
+				local archTrimColor = pillarColor:Lerp(Color3.fromRGB(235, 238, 242), 0.16)
+
+				-- Helper menggambar 1 ruas spandrel melengkung dari daftar titik (z, y) berurutan (z naik monoton)
+				local function emitArchVaultFromPoints(ptsZ: { number }, ptsY: { number }, drawTrim: boolean)
+					local segCount = #ptsZ - 1
+					if segCount < 1 then
+						return
+					end
+					for s = 1, segCount do
+						local z0 = ptsZ[s]
+						local z1 = ptsZ[s + 1]
+						local dz = z1 - z0
+						if dz < 0.02 then
+							continue
+						end
+						local y0 = ptsY[s]
+						local y1 = ptsY[s + 1]
+						local yHigh = math.max(y0, y1)
+						local yLow = math.min(y0, y1)
+						local dy = yHigh - yLow
+						local zMid = (z0 + z1) * 0.5
+
+						if dy >= 0.05 then
+							-- Blok spandrel persegi atas (yHigh .. yCrown)
+							local hRect = yCrown - yHigh
+							if hRect > 0.02 then
+								local rect = createPart(
+									"BridgeArchSpandrel",
+									pillarColor,
+									pillarMat,
+									Vector3.new(archW, hRect, dz),
+									CFrame.new(0, yHigh + hRect * 0.5, zMid)
+								)
+								rect.Parent = targetContainer
+							end
+							-- WedgePart terbalik di sisi bawah: atap datar di yHigh, bidang miring menghadap ke rongga lengkungan
+							local w = Instance.new("WedgePart")
+							w.Anchored = true
+							w.TopSurface = SMOOTH
+							w.BottomSurface = SMOOTH
+							w.Name = "BridgeArchVault"
+							w.Color = pillarColor
+							w.Material = pillarMat
+							local lookDir = if y1 > y0 then Vector3.zAxis else -Vector3.zAxis
+							local upDir = Vector3.new(0, -1, 0)
+							local rightDir = lookDir:Cross(upDir)
+							w.Size = Vector3.new(archW, dy, dz)
+							w.CFrame = CFrame.fromMatrix(
+								Vector3.new(0, yLow + dy * 0.5, zMid),
+								rightDir,
+								upDir,
+								-lookDir
+							)
+							w.Parent = targetContainer
+						else
+							-- Puncak lengkungan hampir datar: hindari inflasi collider WedgePart < 0.05 stud
+							local yAvg = (y0 + y1) * 0.5
+							local hRect = math.max(yCrown - yAvg, 0.4)
+							local rect = createPart(
+								"BridgeArchSpandrel",
+								pillarColor,
+								pillarMat,
+								Vector3.new(archW, hRect, dz),
+								CFrame.new(0, yCrown - hRect * 0.5, zMid)
+							)
+							rect.Parent = targetContainer
+						end
+
+						-- List busur (arch ring / voussoir) tipis menonjol di sisi kiri & kanan agar siluet lengkungan makin tegas
+						if drawTrim then
+							for _, sgn in { -1, 1 } do
+								emitBeam(
+									targetContainer,
+									"BridgeArchRing",
+									Vector3.new(sgn * (archW * 0.5 + 0.14), y0, z0),
+									Vector3.new(sgn * (archW * 0.5 + 0.14), y1, z1),
+									0.42,
+									0.75,
+									archTrimColor,
+									pillarMat,
+									false
+								)
+							end
+						end
+					end
+				end
+
+				-- 1) Lengkungan penuh antar setiap pasangan pilar berdekatan (sampling sudut θ merata 0..π agar lengkung super halus!)
+				for idx = 1, #pillarZs - 1 do
+					local zA = pillarZs[idx] + halfPierT
+					local zB = pillarZs[idx + 1] - halfPierT
+					local clearSpan = zB - zA
+					if clearSpan > 1.5 then
+						local hA = math.max(pillarHeightAtIndex(idx) - girderDepth - 2.4, 2.0)
+						local hB = math.max(pillarHeightAtIndex(idx + 1) - girderDepth - 2.4, 2.0)
+						local maxRise = math.max(math.min(hA, hB) * 0.72, 2.0)
+						local rise = math.clamp(clearSpan * 0.34, 2.0, maxRise)
+						local crownThick = math.min(1.6, rise * 0.25)
+						local effRise = math.max(rise - crownThick, 1.2)
+						local segs = math.clamp(math.ceil(clearSpan / 3.0), 12, 20)
+						local zCenter = (zA + zB) * 0.5
+						local halfSpan = clearSpan * 0.5
+						local ySpring = yCrown - crownThick - effRise
+						local ptsZ, ptsY = {}, {}
+						for k = 0, segs do
+							local th = (k / segs) * math.pi
+							ptsZ[k + 1] = zCenter - halfSpan * math.cos(th)
+							ptsY[k + 1] = ySpring + effRise * math.sin(th)
+						end
+						emitArchVaultFromPoints(ptsZ, ptsY, true)
+						parameters:Pause()
+					end
+				end
+
+				-- 2) Sayap lengkung luar (haunch / seperempat elips sudut 0..π/2) dari pilar terluar menuju kedua ujung dek
+				if #pillarZs >= 1 then
+					local firstIdx = 1
+					local zLeftEnd = -halfZ + 0.6
+					local zLeftPier = pillarZs[firstIdx] - halfPierT
+					local leftSpan = zLeftPier - zLeftEnd
+					if leftSpan > 1.5 then
+						local availL = math.max(pillarHeightAtIndex(firstIdx) - girderDepth - 2.4, 2.0)
+						local riseL = math.clamp(leftSpan * 0.45, 1.5, math.max(availL * 0.65, 1.5))
+						local segsL = math.clamp(math.ceil(leftSpan / 2.6), 6, 10)
+						local ySpringL = yCrown - 0.6 - riseL
+						local ptsZ, ptsY = {}, {}
+						for k = 0, segsL do
+							-- th: 0 (di ujung dek, tinggi) -> pi/2 (di dinding pilar, rendah)
+							local th = (k / segsL) * (math.pi * 0.5)
+							ptsZ[k + 1] = zLeftEnd + leftSpan * math.sin(th)
+							ptsY[k + 1] = ySpringL + riseL * math.cos(th)
+						end
+						emitArchVaultFromPoints(ptsZ, ptsY, true)
+					end
+
+					local lastIdx = #pillarZs
+					local zRightPier = pillarZs[lastIdx] + halfPierT
+					local zRightEnd = halfZ - 0.6
+					local rightSpan = zRightEnd - zRightPier
+					if rightSpan > 1.5 then
+						local availR = math.max(pillarHeightAtIndex(lastIdx) - girderDepth - 2.4, 2.0)
+						local riseR = math.clamp(rightSpan * 0.45, 1.5, math.max(availR * 0.65, 1.5))
+						local segsR = math.clamp(math.ceil(rightSpan / 2.6), 6, 10)
+						local ySpringR = yCrown - 0.6 - riseR
+						local ptsZ, ptsY = {}, {}
+						for k = 0, segsR do
+							-- th: 0 (di dinding pilar, rendah) -> pi/2 (di ujung dek, tinggi)
+							local th = (k / segsR) * (math.pi * 0.5)
+							ptsZ[k + 1] = zRightEnd - rightSpan * math.cos(th)
+							ptsY[k + 1] = ySpringR + riseR * math.sin(th)
+						end
+						emitArchVaultFromPoints(ptsZ, ptsY, true)
+					end
 				end
 			end
 		end
