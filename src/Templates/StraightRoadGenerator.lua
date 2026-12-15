@@ -161,10 +161,10 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local halfWidth = width / 2
 		local roadHalfWidth = halfWidth - sidewalkWidth
 
-		-- Permukaan atas jalan tetap di 0.2 agar sambungan antar segmen & gizmo 100% pas;
-		-- ketebalan `roadThickness` menebal murni ke BAWAH (-Y)!
-		local hRoadTop = ROAD_THICKNESS
-		local hSideTop = ROAD_THICKNESS + curbHeight
+		-- Dasar bawah jalan & trotoar sejajar persis dengan posisi Node (y = 0);
+		-- ketebalan `roadThickness` menebal murni ke ATAS (+Y) dari dasar node!
+		local hRoadTop = roadThickness
+		local hSideTop = roadThickness + curbHeight
 		local edgeLine = roadHalfWidth - EDGE_INSET
 		-- Blue adjustments apply to the start end of the road (u = 0), red to the end
 		-- end (u = 1) — matching the colors of the snapping helper cubes.

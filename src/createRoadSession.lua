@@ -196,7 +196,7 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so RoadHelper works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "2.5.2"
+local ROADER_GEN_VERSION = "2.6.1"
 
 -- Memastikan ProceduralModel memakai generator Roader v2.4 (3 zona marka Center/Side/Edge, Kanstin/Curb belang 2 warna, Trotoar Marker + Nat Beton, serta Road/Sidewalk Color & Material).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
@@ -2261,6 +2261,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		end
 
 		beginRecording("Set Node Position")
+		ensureRoaderGenerator(selected.Segment.Model, selected.Segment.Kind)
 		local ok, err = pcall(function()
 			applySolutionToRef(selRef, RoadMath.solveMove(selected.Segment, selRef.Id, targetPos))
 		end)
@@ -2584,7 +2585,8 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		end
 
 		startMove()
-		applyMove(hit.Position + Vector3.new(0, 0.05, 0), false)
+		-- Dasar bawah jalan tepat di posisi Node, sehingga langsung menempel rata ke permukaan tanah/Baseplate
+		applyMove(hit.Position, false)
 		endMove()
 
 		-- Selaraskan Grade dengan kemiringan normal permukaan untuk segmen biasa

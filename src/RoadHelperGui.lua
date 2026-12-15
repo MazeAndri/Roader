@@ -805,7 +805,7 @@ local function SizingPanel(props: {
 		}),
 		RoadThicknessInput = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Downward solid thickness (-Y) of the road and side paths in studs.",
+				HelpRichText = "Upward solid thickness (+Y) of the road and side paths, measured from the bottom node.",
 			}),
 			LayoutOrder = 3,
 			Subject = e(NumberInput, {

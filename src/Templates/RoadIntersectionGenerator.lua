@@ -164,8 +164,10 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local nZ = Vector3.xAxis
 		local nX = Vector3.new(cosA, 0, -sinA)
 
-		local hRoadTop = ROAD_THICKNESS
-		local hSideTop = ROAD_THICKNESS + curbHeight
+		-- Dasar bawah persimpangan sejajar persis dengan posisi Node (y = 0);
+		-- ketebalan `roadThickness` menebal murni ke ATAS (+Y) dari dasar node!
+		local hRoadTop = roadThickness
+		local hSideTop = roadThickness + curbHeight
 
 		local roadColor = attributes.RoadColor
 		local sidewalkColor = attributes.SidewalkColor
