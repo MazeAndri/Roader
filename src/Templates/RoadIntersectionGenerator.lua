@@ -267,9 +267,50 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			return Vector3.new(p.X, bottom + h, p.Z)
 		end
 
+		-- Penjaga aman saat generasi sebelumnya dibatalkan di tengah drag cepat:
+		-- begitu targetContainer dikunci oleh engine, langsung hentikan generasi usang
+		-- tanpa membanjiri Output dengan error "Parent property is locked".
+		local aborted = false
+		local function safeParent(inst: Instance)
+			if aborted then
+				inst:Destroy()
+				return
+			end
+			local ok = pcall(function()
+				inst.Parent = targetContainer
+			end)
+			if not ok then
+				aborted = true
+				inst:Destroy()
+			end
+		end
+
+		-- Hitung jumlah segmen busur dengan batas sagitta maksimum (dalam stud) agar
+		-- pada sudut tumpul berjari-jari besar (mis. r=566 stud di Angle=25°), garis
+		-- Edge / SidewalkMarking tidak memotong lurus menembus kanstin.
+		local MAX_ARC_SAGITTA = 0.04
+		local function arcStepsFor(sweepRad: number, radius: number, maxAng: number, minSteps: number?): number
+			local angLimit = maxAng
+			if radius > MAX_ARC_SAGITTA then
+				local sagAng = 2 * math.acos(math.clamp(1 - MAX_ARC_SAGITTA / radius, -1, 1))
+				if sagAng > 1e-4 then
+					angLimit = math.min(angLimit, sagAng)
+				end
+			end
+			return math.clamp(math.ceil(math.abs(sweepRad) / angLimit), minSteps or 2, 180)
+		end
+
 		-- two WedgeParts forming triangle pa-pb-pc, extruded to the underside
+		local pauseCounter = 0
 		local function tri(pa, pb, pc, color, material, mVariant, thickness)
-			parameters:Pause()
+			if aborted then
+				return
+			end
+			pauseCounter += 1
+			if pauseCounter >= 16 then
+				pauseCounter = 0
+				parameters:Pause()
+			end
 			local a2, b2, c2 = pa, pb, pc
 			local ab, ac, bc = b2 - a2, c2 - a2, c2 - b2
 			local abd, acd, bcd = ab:Dot(ab), ac:Dot(ac), bc:Dot(bc)
@@ -291,6 +332,9 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			local upN = if right.Y >= 0 then right else -right
 			local shift = -upN * (thickness / 2)
 			local function wedge(pos, rx, vz, depth)
+				if aborted then
+					return
+				end
 				local w = Instance.new("WedgePart")
 				w.Anchored = true
 				w.TopSurface = SMOOTH
@@ -301,12 +345,15 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				w.MaterialVariant = mVariant
 				w.Size = Vector3.new(thickness, height, depth)
 				w.CFrame = CFrame.fromMatrix(pos + shift, rx, up, vz)
-				w.Parent = targetContainer
+				safeParent(w)
 			end
 			wedge((a2 + b2) / 2, right, back, math.abs(ab:Dot(back)))
 			wedge((a2 + c2) / 2, -right, -back, math.abs(ac:Dot(back)))
 		end
 		local function quad(p1, p2, p3, p4, color, material, mVariant, thickness)
+			if aborted then
+				return
+			end
 			local e1, e2 = p2 - p1, p3 - p2
 			local e1len, e2len = e1.Magnitude, e2.Magnitude
 			if e1len > 1e-4 and e2len > 1e-4
@@ -326,7 +373,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					CFrame.fromMatrix(center, e1 / e1len, upN)
 				)
 				w.MaterialVariant = mVariant
-				w.Parent = targetContainer
+				safeParent(w)
 				return
 			end
 			tri(p1, p2, p3, color, material, mVariant, thickness)
@@ -404,7 +451,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							CFrame.lookAt((pOut + pIn) * 0.5, pIn) * CFrame.Angles(0, -math.pi / 2, 0)
 						)
 						jp.CanCollide = false
-						jp.Parent = targetContainer
+						safeParent(jp)
 					end
 				end
 				if swMarkCfg.style ~= "Off" then
@@ -439,7 +486,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 									local bP = p0 + dir * segEnd
 									local sp = createPart("SidewalkMarking", swMarkCfg.color, swMarkCfg.material, Vector3.new(segEnd - pos, MARK_THICKNESS, mw), CFrame.lookAt((aP + bP) * 0.5, bP) * CFrame.Angles(0, -math.pi / 2, 0))
 									sp.CanCollide = false
-									sp.Parent = targetContainer
+									safeParent(sp)
 								end
 								pos += period
 								cnt += 1
@@ -447,7 +494,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						else
 							local sp = createPart("SidewalkMarking", swMarkCfg.color, swMarkCfg.material, Vector3.new(stripLen, MARK_THICKNESS, mw), CFrame.lookAt((p0 + p1) * 0.5, p1) * CFrame.Angles(0, -math.pi / 2, 0))
 							sp.CanCollide = false
-							sp.Parent = targetContainer
+							safeParent(sp)
 						end
 					end
 				end
@@ -485,7 +532,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				Vector3.new(alongLen, BLEND_THICKNESS, BLEND_LENGTH),
 				CFrame.fromMatrix(boxCenter, alongU, normal)
 			)
-			part.Parent = targetContainer
+			safeParent(part)
 		end
 
 		-- Corner of the central parallelogram on side sZ of road Z (outer sidewalk edge
@@ -599,6 +646,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 
 					-- Bangun satu daftar sudut terpadu untuk aspal flare, kanstin, dan trotoar
 					-- agar vertex tepi 100% cocok dan belang kanstin terbagi rata tanpa sisa tipis.
+					local rOuterCheck = rCurb + edgeInsetEff
 					local arcDirs: { Vector3 } = {}
 					local arcColors: { Color3 } = {}
 					local arcCount: number
@@ -607,7 +655,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						local totalCurbArc = math.abs(sweep) * rCurbMid
 						local stripeCount = math.max(1, math.min(180, math.round(totalCurbArc / curbStripeLength)))
 						local stripeAng = sweep / stripeCount
-						local subPerStripe = math.max(1, math.ceil(math.abs(stripeAng) / maxAngle))
+						local subPerStripe = arcStepsFor(stripeAng, rOuterCheck, maxAngle, 1)
 						arcCount = stripeCount * subPerStripe
 						for i = 0, arcCount do
 							arcDirs[i + 1] = rotY(v1, sweep * i / arcCount) / r
@@ -617,7 +665,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							arcColors[i] = if (stripeIdx % 2 == 0) then curbColor1 else curbColor2
 						end
 					else
-						arcCount = math.max(2, math.ceil(math.abs(sweep) / maxAngle))
+						arcCount = arcStepsFor(sweep, rOuterCheck, maxAngle, 2)
 						for i = 0, arcCount do
 							arcDirs[i + 1] = rotY(v1, sweep * i / arcCount) / r
 						end
@@ -626,8 +674,9 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						end
 					end
 
-					-- Daftar sudut halus terpisah untuk marka (tidak perlu sepadat belang kanstin)
-					local steps = math.max(2, math.ceil(math.abs(sweep) / maxAngle))
+					-- Daftar sudut halus untuk marka (pakai batas sagitta 0.04 stud pada rOuterCheck
+					-- agar garis Edge & Trotoar Marker di sudut tumpul r besar tidak memotong kanstin!)
+					local steps = arcStepsFor(sweep, rOuterCheck, maxAngle, 2)
 					local dirs = {}
 					for i = 0, steps do
 						dirs[i + 1] = rotY(v1, sweep * i / steps) / r
@@ -687,7 +736,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 									CFrame.lookAt((pOut + pIn) * 0.5, pIn) * CFrame.Angles(0, -math.pi / 2, 0)
 								)
 								jp.CanCollide = false
-								jp.Parent = targetContainer
+								safeParent(jp)
 							end
 						end
 					end
@@ -722,7 +771,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 									if segEnd - pos >= 0.25 then
 										local ang0 = sweep * (pos / totalLineArc)
 										local ang1 = sweep * (segEnd / totalLineArc)
-										local subN = math.max(1, math.ceil(math.abs(ang1 - ang0) / maxAngle))
+										local subN = arcStepsFor(ang1 - ang0, rLine, maxAngle, 1)
 										for sub = 0, subN - 1 do
 											local a0 = ang0 + (ang1 - ang0) * (sub / subN)
 											local a1 = ang0 + (ang1 - ang0) * ((sub + 1) / subN)
@@ -737,7 +786,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 												local q1 = p1 + dirU * padE
 												local sp = createPart("SidewalkMarking", swMarkCfg.color, swMarkCfg.material, Vector3.new((q1 - q0).Magnitude, MARK_THICKNESS, mw), CFrame.lookAt((q0 + q1) * 0.5, q1) * CFrame.Angles(0, -math.pi / 2, 0))
 												sp.CanCollide = false
-												sp.Parent = targetContainer
+												safeParent(sp)
 											end
 										end
 									end
@@ -758,7 +807,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 										local q1 = p1 + dirU * padB
 										local sp = createPart("SidewalkMarking", swMarkCfg.color, swMarkCfg.material, Vector3.new((q1 - q0).Magnitude, MARK_THICKNESS, mw), CFrame.lookAt((q0 + q1) * 0.5, q1) * CFrame.Angles(0, -math.pi / 2, 0))
 										sp.CanCollide = false
-										sp.Parent = targetContainer
+										safeParent(sp)
 									end
 								end
 							end
@@ -850,7 +899,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					texture.Parent = part
 					part.Transparency = 1
 				end
-				part.Parent = targetContainer
+				safeParent(part)
 			end
 
 			local function markingStripDashed(a: Vector3, b: Vector3, color, width, mat: Enum.Material?, dLen: number, dGap: number)
@@ -942,7 +991,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 								if segEnd - pos >= 0.25 then
 									local ang0 = data.sweep * (pos / totalArc)
 									local ang1 = data.sweep * (segEnd / totalArc)
-									local subN = math.max(1, math.ceil(math.abs(ang1 - ang0) / maxAngle))
+									local subN = arcStepsFor(ang1 - ang0, rEdge, maxAngle, 1)
 									for sub = 0, subN - 1 do
 										local a0 = ang0 + (ang1 - ang0) * (sub / subN)
 										local a1 = ang0 + (ang1 - ang0) * ((sub + 1) / subN)
@@ -1073,7 +1122,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					CFrame.new(p.X, bottom + 2, p.Z)
 				)
 				cube.CanCollide = false
-				cube.Parent = targetContainer
+				safeParent(cube)
 			end
 			local blue = Color3.fromRGB(0, 100, 255)
 			local red = Color3.fromRGB(255, 40, 40)
