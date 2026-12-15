@@ -83,6 +83,12 @@ return function(plugin: Plugin, panel: DockWidgetPluginGui, buttonClicked: Signa
 					end
 					return value
 				end,
+				SetNodePositionAxis = function(axis: "X" | "Y" | "Z", value: number): number?
+					if session then
+						return session.SetNodePositionAxis(axis, value)
+					end
+					return value
+				end,
 				SnapStraight = function()
 					if session then
 						session.SnapStraight()

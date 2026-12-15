@@ -56,6 +56,7 @@ export type SelectionState = {
 	SegmentKind: RoadMath.SegmentKind,
 	EndpointId: RoadMath.EndpointId,
 	OtherSegmentKind: RoadMath.SegmentKind?,
+	Position: Vector3,
 	Dir: number,
 	Grade: number,
 	Bank: number,
@@ -1898,11 +1899,17 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		end
 		local fallbackCenterCol = readCol("CenterlineColor", Color3.fromRGB(244, 205, 47))
 		local fallbackLaneCol = readCol("LaneMarkingColor", Color3.fromRGB(220, 220, 218))
+		local rawPos = selected.WorldCFrame.Position
+		local function roundCoord(n: number): number
+			local r = math.round(n * 1000) / 1000
+			return if r == 0 then 0 else r
+		end
 		return {
 			Kind = if partner then "closed" else "open",
 			SegmentKind = selected.Segment.Kind,
 			EndpointId = selected.Id,
 			OtherSegmentKind = if partner then partner.Segment.Kind else nil,
+			Position = Vector3.new(roundCoord(rawPos.X), roundCoord(rawPos.Y), roundCoord(rawPos.Z)),
 			Dir = RoadMath.getEffectiveAdjustValue(selected, "Dir"),
 			Grade = RoadMath.getEffectiveAdjustValue(selected, "Grade"),
 			Bank = RoadMath.getEffectiveAdjustValue(selected, "Bank"),
@@ -2186,6 +2193,108 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		updateDragger()
 		changeSignal:Fire()
 		return normalizedValue
+	end
+
+	-- Pindahkan posisi dunia (X, Y, atau Z) dari node/endpoint terpilih secara presisi
+	-- tanpa menggeser dua sumbu lainnya (zero rounding drift), sambil menjaga sambungan
+	-- partner maupun Intersection tetap rapat dalam 1 langkah Undo.
+	function session.SetNodePositionAxis(axis: "X" | "Y" | "Z", value: number): number
+		local selected = getSelectedEndpoint()
+		if not selected then
+			return value
+		end
+		local function roundCoord(n: number): number
+			local r = math.round(n * 1000) / 1000
+			return if r == 0 then 0 else r
+		end
+		local curPos = selected.WorldCFrame.Position
+		local targetPos = Vector3.new(
+			if axis == "X" then value else curPos.X,
+			if axis == "Y" then value else curPos.Y,
+			if axis == "Z" then value else curPos.Z
+		)
+
+		if selected.Segment.Kind == "Intersection" then
+			local delta = targetPos - curPos
+			if delta.Magnitude < 1e-6 then
+				return roundCoord(value)
+			end
+			local model = selected.Segment.Model
+			local connections = collectIntersectionConnections(selected.Segment)
+			beginRecording("Set Node Position")
+			model:PivotTo(model:GetPivot() + delta)
+			reseatConnectedEnds(model, connections)
+			finishRecording()
+			updateDragger()
+			changeSignal:Fire()
+			local updated = getSelectedEndpoint()
+			local p = if updated then updated.WorldCFrame.Position else targetPos
+			return roundCoord(if axis == "X" then p.X elseif axis == "Y" then p.Y else p.Z)
+		end
+
+		local partner = getPartnerEndpoint()
+		local selRef: EndpointRef = { Model = selected.Segment.Model, Id = selected.Id }
+		local partnerRef: EndpointRef? = if partner
+			then { Model = partner.Segment.Model, Id = partner.Id }
+			else nil
+		local carryIxConnected: { IntersectionConnection }? = nil
+		if partner and partner.Segment.Kind == "Intersection" then
+			local facing = RoadMath.actualOutwardDirection(selected):Dot(partner.WorldCFrame.LookVector)
+			local flush = facing < -0.9994
+				and math.abs(RoadMath.getAdjustValue(selected, "Grade")) < 0.25
+				and math.abs(RoadMath.getAdjustValue(selected, "Bank")) < 0.25
+			if flush then
+				local list: { IntersectionConnection } = {}
+				for _, ep in RoadMath.allEndpoints(partner.Segment) do
+					if ep.Id ~= partner.Id then
+						local mate = partnerOfEndpoint(ep)
+						if mate and mate.Segment.Kind ~= "Intersection" and mate.Segment.Model ~= selected.Segment.Model then
+							table.insert(list, {
+								Ref = { Model = mate.Segment.Model, Id = mate.Id },
+								EndId = ep.Id,
+							})
+						end
+					end
+				end
+				carryIxConnected = list
+			end
+		end
+
+		beginRecording("Set Node Position")
+		local ok, err = pcall(function()
+			applySolutionToRef(selRef, RoadMath.solveMove(selected.Segment, selRef.Id, targetPos))
+		end)
+		if not ok then
+			warn("Roader: Set Node Position failed: " .. tostring(err))
+		end
+		-- Baca posisi aktual setelah solveMove (jika terkena clamp MIN_LENGTH) agar
+		-- segmen partner ikut tepat ke titik akhir yang sama sehingga joint tidak pernah terbuka.
+		local updatedSel = resolveEndpoint(selRef)
+		local finalPos = if updatedSel then updatedSel.WorldCFrame.Position else targetPos
+
+		if partner and partnerRef then
+			if partner.Segment.Kind == "Intersection" then
+				if carryIxConnected then
+					local delta = finalPos - curPos
+					if delta.Magnitude > 1e-6 then
+						partner.Segment.Model:PivotTo(partner.Segment.Model:GetPivot() + delta)
+						reseatConnectedEnds(partner.Segment.Model, carryIxConnected)
+					end
+				end
+			else
+				local pInfo = RoadMath.getSegmentInfo(partnerRef.Model)
+				if pInfo then
+					pcall(function()
+						applySolutionToRef(partnerRef, RoadMath.solveMove(pInfo, partnerRef.Id, finalPos))
+					end)
+				end
+			end
+		end
+
+		finishRecording()
+		updateDragger()
+		changeSignal:Fire()
+		return roundCoord(if axis == "X" then finalPos.X elseif axis == "Y" then finalPos.Y else finalPos.Z)
 	end
 
 	-- Helper bersama untuk SnapStraight & LevelSegment: menggeser satu ujung segmen

@@ -7,6 +7,7 @@ local e = React.createElement
 local Colors = require("./PluginGui/Colors")
 local SubPanel = require("./PluginGui/SubPanel")
 local NumberInput = require("./PluginGui/NumberInput")
+local Vector3Input = require("./PluginGui/Vector3Input")
 local ColorInput = require("./PluginGui/ColorInput")
 local MaterialInput = require("./PluginGui/MaterialInput")
 local Checkbox = require("./PluginGui/Checkbox")
@@ -250,6 +251,7 @@ local function ParametersPanel(props: {
 	CurrentSettings: Settings.RoadHelperSettings,
 	UpdatedSettings: () -> (),
 	SetAdjustValue: (axis: RoadMath.AdjustAxis, value: number) -> number?,
+	SetNodePositionAxis: (axis: "X" | "Y" | "Z", value: number) -> number?,
 	SnapStraight: () -> (),
 	LevelSegment: () -> (),
 	SetBlend: (value: boolean) -> (),
@@ -260,17 +262,50 @@ local function ParametersPanel(props: {
 	if state.Kind == "none" then
 		return nil :: any
 	end
+	local nodePos = (state :: any).Position :: Vector3
+	local positionBlock = e("Frame", {
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		LayoutOrder = 1,
+	}, {
+		Layout = e("UIListLayout", {
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Padding = UDim.new(0, 3),
+		}),
+		Label = e(FieldSubLabel, {
+			Text = "Node Position (studs)",
+			LayoutOrder = 1,
+		}),
+		Coords = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "Exact world coordinates (X, Y, Z) of the selected node. Supports math expressions like 100+25 for symmetrical builds.",
+			}),
+			LayoutOrder = 2,
+			Subject = e(Vector3Input, {
+				Value = nodePos,
+				AxisEntered = function(axis: "X" | "Y" | "Z", value: number): number?
+					return props.SetNodePositionAxis(axis, value)
+				end,
+			}),
+		}),
+	})
+
 	if (state :: any).SegmentKind == "Intersection" then
 		return e(SubPanel, {
 			Title = "Transform",
 			Padding = UDim.new(0, 6),
 			LayoutOrder = props.LayoutOrder,
 		}, {
+			NodePosition = positionBlock,
+			PosDivider = e(SubtleDivider, {
+				LayoutOrder = 2,
+			}),
 			AngleInput = e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "The angle between the intersection's two roads. The angled road's exits swing to match, and joined roads follow.",
 				}),
-				LayoutOrder = 1,
+				LayoutOrder = 3,
 				Subject = e(NumberInput, {
 					Label = "Angle",
 					Value = (state :: any).IntersectionAngle,
@@ -285,11 +320,16 @@ local function ParametersPanel(props: {
 		})
 	end
 	local nextOrder = createNextOrder()
+	nextOrder() -- reservasi LayoutOrder = 1 untuk NodePosition
 	return e(SubPanel, {
 		Title = "Transform",
 		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
+		NodePosition = positionBlock,
+		PosDivider = e(SubtleDivider, {
+			LayoutOrder = nextOrder(),
+		}),
 		DirectionInput = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
 				HelpRichText = "Horizontal angle of the road face at this end, pivoting about the endpoint.",
@@ -1591,6 +1631,7 @@ local function RoadHelperGui(props: {
 	GuiState: PluginGuiTypes.PluginGuiMode,
 	SelectionState: createRoadSession.SelectionState,
 	SetAdjustValue: (axis: RoadMath.AdjustAxis, value: number) -> number?,
+	SetNodePositionAxis: (axis: "X" | "Y" | "Z", value: number) -> number?,
 	SnapStraight: () -> (),
 	LevelSegment: () -> (),
 	SetBlend: (value: boolean) -> (),
@@ -1627,6 +1668,7 @@ local function RoadHelperGui(props: {
 			CurrentSettings = props.CurrentSettings,
 			UpdatedSettings = props.UpdatedSettings,
 			SetAdjustValue = props.SetAdjustValue,
+			SetNodePositionAxis = props.SetNodePositionAxis,
 			SnapStraight = props.SnapStraight,
 			LevelSegment = props.LevelSegment,
 			SetBlend = props.SetBlend,
