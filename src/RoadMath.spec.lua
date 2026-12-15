@@ -634,4 +634,34 @@ return function(t: TestTypes.TestContext)
 		t.expect(swapped.RoadThicknessBlue).toBe(0)
 		t.expect(swapped.RoadThicknessRed).toBe(1)
 	end)
+
+	t.test("Bridge: solveMove keeps bridge strictly flat and straight on both ends", function()
+		local bridge = makeSegment("Bridge", Vector3.new(WIDTH, 0, 120), CFrame.new(0, 20, 0))
+		local blue, red = RoadMath.getEndpoints(bridge)
+		t.expect(blue.WorldCFrame.Position.Y).toBe(20)
+		t.expect(red.WorldCFrame.Position.Y).toBe(20)
+
+		-- Drag Red end forward +40, upward +15, sideways +10 -> length grows to 160, whole bridge rises to Y=35 & shifts X=+10
+		local solRed = RoadMath.solveMove(bridge, "Red", Vector3.new(10, 35, 100))
+		t.expect(solRed.Size.X).toBe(WIDTH)
+		t.expect(solRed.Size.Y).toBe(0)
+		t.expect(solRed.Size.Z).toBe(160)
+		t.expect(solRed.Flip).toBe(false)
+		t.expect(solRed.SwapEnds).toBe(false)
+		t.expect(solRed.Pivot.Position.Y).toBe(35)
+		t.expect(solRed.Pivot.Position.X).toBe(10)
+
+		-- Drag Blue end upward +12 -> whole bridge rises to Y=32 (sign must NOT invert!)
+		local solBlue = RoadMath.solveMove(bridge, "Blue", Vector3.new(0, 32, -80))
+		t.expect(solBlue.Size.Y).toBe(0)
+		t.expect(solBlue.Size.Z).toBe(140)
+		t.expect(solBlue.Pivot.Position.Y).toBe(32)
+
+		-- Pillar local Z symmetry check
+		local zs = RoadMath.bridgePillarLocalZs(120, 48)
+		t.expect(#zs).toBe(3)
+		t.expect(math.abs(zs[1] + 48) < 1e-4).toBe(true)
+		t.expect(math.abs(zs[2]) < 1e-4).toBe(true)
+		t.expect(math.abs(zs[3] - 48) < 1e-4).toBe(true)
+	end)
 end

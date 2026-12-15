@@ -128,6 +128,20 @@ export type SelectionState = {
 	-- size in excess of the roads' widths and crosswalks; exact at 90 degrees)
 	CornerRadius: number,
 	CrossingWidth: number,
+	-- Konfigurasi khusus BridgeRoad
+	BridgeLength: number,
+	BridgeHeading: number,
+	BridgeStyle: string,
+	BridgeStructureHeight: number,
+	BridgeStructureColor: Color3,
+	BridgeStructureMaterial: Enum.Material,
+	BridgeRailing: string,
+	BridgePillarStyle: string,
+	BridgePillarSpacing: number,
+	BridgePillarHeight: number,
+	BridgeHasSnappedPillars: boolean,
+	BridgePillarColor: Color3,
+	BridgePillarMaterial: Enum.Material,
 }
 
 local function createFixedSelection(onCleared: () -> ())
@@ -193,12 +207,13 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 	Straight = "StraightRoadGenerator",
 	Curve = "CurveRoadGenerator",
 	Intersection = "RoadIntersectionGenerator",
+	Bridge = "BridgeRoadGenerator",
 }
 
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so RoadHelper works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "2.7.0"
+local ROADER_GEN_VERSION = "2.8.0"
 
 -- Memastikan ProceduralModel memakai generator Roader v2.4 (3 zona marka Center/Side/Edge, Kanstin/Curb belang 2 warna, Trotoar Marker + Nat Beton, serta Road/Sidewalk Color & Material).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
@@ -233,6 +248,7 @@ local function createFallbackSegmentModel(kind: RoadMath.SegmentKind): Model?
 	model.Name = if kind == "Straight"
 		then "StraightRoad"
 		elseif kind == "Curve" then "CurveRoad"
+		elseif kind == "Bridge" then "BridgeRoad"
 		else "RoadIntersection"
 	ensureRoaderGenerator(model :: Model, kind)
 	return model :: Model
@@ -251,6 +267,8 @@ local GEOMETRY_ATTRIBUTES = {
 	-- Ketebalan per-ujung (taper) tidak disalin mentah; segmen baru mewarisi tebal ujung sumber
 	RoadThicknessBlue = true,
 	RoadThicknessRed = true,
+	-- Kedalaman pilar hasil raycast lokasi spesifik tidak disalin ke jembatan baru
+	BridgePillarHeights = true,
 	-- Intersection lane layout (translated onto LaneCount/LaneWidth when
 	-- extending an intersection end, not copied directly)
 	LaneCountX = true,
@@ -666,7 +684,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 	-- Mengatur ketebalan efektif pada 1 ujung segmen Straight/Curve sambil menjaga ketebalan ujung seberangnya
 	-- tetap utuh, dan merapikan atribut (override = 0) saat kedua ujung sama tebal.
 	local function setEndpointEffectiveThickness(segment: RoadMath.SegmentInfo, id: RoadMath.EndpointId, newThick: number)
-		if segment.Kind == "Intersection" then
+		if segment.Kind == "Intersection" or segment.Kind == "Bridge" then
 			return
 		end
 		local model = segment.Model
@@ -699,7 +717,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 
 	local function restoreEffectiveAdjust(ref: EndpointRef, saved: { [RoadMath.AdjustAxis]: number })
 		local endpoint = resolveEndpoint(ref)
-		if not endpoint or endpoint.Segment.Kind == "Intersection" then
+		if not endpoint or endpoint.Segment.Kind == "Intersection" or endpoint.Segment.Kind == "Bridge" then
 			return
 		end
 		for axis, effectiveValue in saved do
@@ -717,7 +735,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 	-- flat intersections).
 	local function alignEndFaceToMate(ref: EndpointRef, mate: RoadMath.Endpoint)
 		local info = RoadMath.getSegmentInfo(ref.Model)
-		if not info or info.Kind == "Intersection" then
+		if not info or info.Kind == "Intersection" or info.Kind == "Bridge" then
 			return
 		end
 		local endpoint = RoadMath.getEndpoint(info, ref.Id)
@@ -733,7 +751,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		local angle = math.deg(math.atan2(n:Cross(d):Dot(up), n:Dot(d)))
 		angle = math.round(angle * 100) / 100
 		setAdjustAttribute(ref.Model, ref.Id, "Dir", RoadMath.normalizeDir(angle / RoadMath.flipFactor(info, "Dir")))
-		if mate.Segment.Kind == "Intersection" then
+		if mate.Segment.Kind == "Intersection" or mate.Segment.Kind == "Bridge" then
 			setAdjustAttribute(ref.Model, ref.Id, "Grade", 0)
 			setAdjustAttribute(ref.Model, ref.Id, "Bank", 0)
 		else
@@ -830,12 +848,12 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		end
 	end
 
-	-- All road ends joined to an intersection's exits
+	-- All road ends joined to an intersection's or bridge's exits
 	local function collectIntersectionConnections(segment: RoadMath.SegmentInfo): { IntersectionConnection }
 		local connected: { IntersectionConnection } = {}
 		for _, endpoint in RoadMath.allEndpoints(segment) do
 			local partner = partnerOfEndpoint(endpoint)
-			if partner and partner.Segment.Kind ~= "Intersection" then
+			if partner and partner.Segment.Kind ~= "Intersection" and partner.Segment.Kind ~= "Bridge" then
 				table.insert(connected, {
 					Ref = { Model = partner.Segment.Model, Id = partner.Id },
 					EndId = endpoint.Id,
@@ -843,6 +861,23 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			end
 		end
 		return connected
+	end
+
+	-- Kumpulkan koneksi di ujung seberang sebuah BridgeRoad agar ikut ter-reseat saat
+	-- jembatan dinaik-turunkan (Y) atau digeser paralel (X) dari ujung satunya.
+	local function collectBridgeFarConnections(bridgeSeg: RoadMath.SegmentInfo, movedId: RoadMath.EndpointId): { IntersectionConnection }
+		local farId: RoadMath.EndpointId = if movedId == "Blue" then "Red" else "Blue"
+		local farEnd = RoadMath.getEndpoint(bridgeSeg, farId)
+		local mate = partnerOfEndpoint(farEnd)
+		if mate and mate.Segment.Kind ~= "Intersection" and mate.Segment.Kind ~= "Bridge" then
+			return {
+				{
+					Ref = { Model = mate.Segment.Model, Id = mate.Id },
+					EndId = farId,
+				},
+			}
+		end
+		return {}
 	end
 
 	-- Move targets are captured at drag start: the selected end plus the mated
@@ -853,6 +888,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 	local moveOriginalAdjust: { [RoadMath.AdjustAxis]: number }? = nil
 	local moveOriginalEndThickness: number? = nil
 	local moveWasSnapped = false
+	local moveBridgeFar: { { Model: Model, Connected: { IntersectionConnection } } } = {}
 	local moveIntersection: {
 		Model: Model,
 		StartPivot: CFrame,
@@ -865,13 +901,19 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		moveOriginalAdjust = nil
 		moveOriginalEndThickness = nil
 		moveWasSnapped = false
+		moveBridgeFar = {}
 		moveIntersection = nil
 		local selected = getSelectedEndpoint()
 		if not selected then
 			return
 		end
 		table.insert(moveTargets, { Model = selected.Segment.Model, Id = selected.Id })
-		if selected.Segment.Kind ~= "Intersection" then
+		if selected.Segment.Kind == "Bridge" then
+			local farConns = collectBridgeFarConnections(selected.Segment, selected.Id)
+			if #farConns > 0 then
+				table.insert(moveBridgeFar, { Model = selected.Segment.Model, Connected = farConns })
+			end
+		elseif selected.Segment.Kind ~= "Intersection" then
 			moveOriginalAdjust = captureEffectiveAdjust(moveTargets[1])
 			local tAttr = selected.Segment.Model:GetAttribute(RoadMath.thicknessAttributeName(selected.Id))
 			moveOriginalEndThickness = if typeof(tAttr) == "number" then tAttr else 0
@@ -914,6 +956,12 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			end
 		elseif partner then
 			table.insert(moveTargets, { Model = partner.Segment.Model, Id = partner.Id })
+			if partner.Segment.Kind == "Bridge" then
+				local farConns = collectBridgeFarConnections(partner.Segment, partner.Id)
+				if #farConns > 0 then
+					table.insert(moveBridgeFar, { Model = partner.Segment.Model, Connected = farConns })
+				end
+			end
 		end
 		gestureActive = true
 		beginRecording("Move Endpoint")
@@ -957,6 +1005,9 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			ix.Model:PivotTo(ix.StartPivot + (newWorldPosition - ix.ExitStart))
 			reseatConnectedEnds(ix.Model, ix.Connected)
 		end
+		for _, bf in moveBridgeFar do
+			reseatConnectedEnds(bf.Model, bf.Connected)
+		end
 		local dragged = moveTargets[1]
 		if dragged and moveOriginalAdjust and not moveIntersection then
 			if snapMate then
@@ -980,6 +1031,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		moveOriginalAdjust = nil
 		moveOriginalEndThickness = nil
 		moveWasSnapped = false
+		moveBridgeFar = {}
 		moveIntersection = nil
 		finishRecording()
 		gestureActive = false
@@ -1020,8 +1072,8 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		ensureRoaderGenerator(selected.Segment.Model, selected.Segment.Kind)
 		table.insert(rotateTargets, captureRotateTarget(selected, selected))
 		local partner = getPartnerEndpoint()
-		-- Intersections have no adjust angles to keep in sync
-		if partner and partner.Segment.Kind ~= "Intersection" then
+		-- Intersections & Bridges have no per-end adjust angles to keep in sync
+		if partner and partner.Segment.Kind ~= "Intersection" and partner.Segment.Kind ~= "Bridge" then
 			ensureRoaderGenerator(partner.Segment.Model, partner.Segment.Kind)
 			table.insert(rotateTargets, captureRotateTarget(selected, partner))
 		end
@@ -1129,13 +1181,22 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			newModel:SetAttribute("LaneCount", sourceModel:GetAttribute("LaneCount" .. axis) or 2)
 			newModel:SetAttribute("LaneWidth", sourceModel:GetAttribute("LaneWidth" .. axis) or 24)
 		end
+		local farId: RoadMath.EndpointId = if joinId == "Blue" then "Red" else "Blue"
+		if kind == "Bridge" then
+			-- Jembatan baru selalu datar/lurus dan membersihkan override tinggi pilar lokasi lama
+			newModel:SetAttribute("BridgePillarHeights", "")
+			;(newModel :: any).Size = size
+			newModel:PivotTo(pivot)
+			ensureRoaderGenerator(newModel, kind)
+			newModel.Parent = sourceModel.Parent
+			return newModel, farId
+		end
 		newModel:SetAttribute("Flip", false)
 		for _, axis in ADJUST_AXES do
 			newModel:SetAttribute(RoadMath.adjustAttributeName("Blue", axis), 0)
 			newModel:SetAttribute(RoadMath.adjustAttributeName("Red", axis), 0)
 		end
 		-- The joining end must mate with the open end's dir/grade/bank
-		local farId: RoadMath.EndpointId = if joinId == "Blue" then "Red" else "Blue"
 		local matching = RoadMath.matchingAdjust(openEnd, joinId)
 		newModel:SetAttribute(RoadMath.adjustAttributeName(joinId, "Dir"), matching.Dir)
 		newModel:SetAttribute(RoadMath.adjustAttributeName(joinId, "Grade"), matching.Grade)
@@ -1618,21 +1679,31 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			end
 			width = RoadMath.endpointWidth(selected)
 		end
-		newModel:SetAttribute("Flip", false)
-		for _, axis in ADJUST_AXES do
-			newModel:SetAttribute(RoadMath.adjustAttributeName("Blue", axis), 0)
-			newModel:SetAttribute(RoadMath.adjustAttributeName("Red", axis), 0)
+		if kind == "Bridge" then
+			newModel:SetAttribute("BridgePillarHeights", "")
+			local defPillarH = 20
+			newModel:SetAttribute("BridgePillarHeight", defPillarH)
+			local size = Vector3.new(width, 0, math.max(3 * width, 120))
+			;(newModel :: any).Size = size
+			-- Angkat dek jembatan +20 stud di atas tanah/air target agar pilar bawah langsung berdiri rapi
+			newModel:PivotTo(rotation + target + Vector3.new(0, defPillarH, 0))
+		else
+			newModel:SetAttribute("Flip", false)
+			for _, axis in ADJUST_AXES do
+				newModel:SetAttribute(RoadMath.adjustAttributeName("Blue", axis), 0)
+				newModel:SetAttribute(RoadMath.adjustAttributeName("Red", axis), 0)
+			end
+
+			local size = if kind == "Straight"
+				then Vector3.new(width, 0, math.max(2 * width, RoadMath.MIN_LENGTH))
+				else Vector3.new(2 * width, 0, 2 * width)
+
+			-- Center the segment on the point the camera is looking at (the pivot
+			-- is the bounding box center), rather than having it extend away out
+			-- of view
+			;(newModel :: any).Size = size
+			newModel:PivotTo(rotation + target)
 		end
-
-		local size = if kind == "Straight"
-			then Vector3.new(width, 0, math.max(2 * width, RoadMath.MIN_LENGTH))
-			else Vector3.new(2 * width, 0, 2 * width)
-
-		-- Center the segment on the point the camera is looking at (the pivot
-		-- is the bounding box center), rather than having it extend away out
-		-- of view
-		;(newModel :: any).Size = size
-		newModel:PivotTo(rotation + target)
 		ensureRoaderGenerator(newModel, kind)
 		newModel.Parent = if template then template.Model.Parent else workspace
 
@@ -1641,6 +1712,52 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			pushSelectionHistory(activeRecordingName, beforeSelection, snapshotSelection())
 		end
 		finishRecording()
+		updateDragger()
+		changeSignal:Fire()
+	end
+
+	-- Rotasi horizontal utuh (Yaw) khusus BridgeRoad berporos pada node terpilih
+	local bridgeYawDrag: {
+		Model: Model,
+		StartPivot: CFrame,
+		AnchorWorld: Vector3,
+		Connected: { IntersectionConnection },
+	}? = nil
+
+	local function startBridgeYaw()
+		local selected = getSelectedEndpoint()
+		if not selected or selected.Segment.Kind ~= "Bridge" then
+			return
+		end
+		local model = selected.Segment.Model
+		ensureRoaderGenerator(model, "Bridge")
+		bridgeYawDrag = {
+			Model = model,
+			StartPivot = model:GetPivot(),
+			AnchorWorld = selected.WorldCFrame.Position,
+			Connected = collectIntersectionConnections(selected.Segment),
+		}
+		gestureActive = true
+		beginRecording("Rotate Bridge")
+	end
+
+	local function applyBridgeYaw(deltaDegrees: number)
+		local state = bridgeYawDrag
+		if not state then
+			return
+		end
+		local yaw = CFrame.fromAxisAngle(Vector3.yAxis, math.rad(deltaDegrees))
+		local offset = state.StartPivot.Position - state.AnchorWorld
+		local newPivot = CFrame.new(state.AnchorWorld + yaw:VectorToWorldSpace(offset)) * yaw * state.StartPivot.Rotation
+		state.Model:PivotTo(newPivot)
+		reseatConnectedEnds(state.Model, state.Connected)
+		changeSignal:Fire()
+	end
+
+	local function endBridgeYaw()
+		bridgeYawDrag = nil
+		finishRecording()
+		gestureActive = false
 		updateDragger()
 		changeSignal:Fire()
 	end
@@ -1668,8 +1785,8 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 					local partner = getPartnerEndpoint()
 					if partner then
 						table.insert(exclusions, partner.Segment.Model)
-						if partner.Segment.Kind == "Intersection" then
-							-- The intersection and everything joined to it
+						if partner.Segment.Kind == "Intersection" or partner.Segment.Kind == "Bridge" then
+							-- The intersection/bridge and everything joined to it
 							-- move along with the drag
 							for _, endpoint in RoadMath.allEndpoints(partner.Segment) do
 								local mate = partnerOfEndpoint(endpoint)
@@ -1689,8 +1806,8 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		EndpointRotateHandles.new(draggerContext, {
 			GetEndpointCFrame = function()
 				local endpoint = getSelectedEndpoint()
-				-- Intersection ends can only be extended, not moved/rotated
-				if not endpoint or endpoint.Segment.Kind == "Intersection" then
+				-- Intersection & Bridge ends do not expose per-end Dir/Grade/Bank rings
+				if not endpoint or endpoint.Segment.Kind == "Intersection" or endpoint.Segment.Kind == "Bridge" then
 					return nil
 				end
 				-- Handles align with the end's actual face, not the box
@@ -1699,6 +1816,22 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			StartRotate = startRotate,
 			ApplyRotate = applyRotate,
 			EndRotate = endRotate,
+		}),
+		-- Cincin Hijau (Yaw horizontal saja) pada Node BridgeRoad untuk memutar seluruh jembatan secara datar
+		EndpointRotateHandles.new(draggerContext, {
+			Axes = { "Dir" },
+			GetEndpointCFrame = function()
+				local endpoint = getSelectedEndpoint()
+				if endpoint and endpoint.Segment.Kind == "Bridge" then
+					return endpoint.WorldCFrame
+				end
+				return nil
+			end,
+			StartRotate = startBridgeYaw,
+			ApplyRotate = function(_axis: RoadMath.AdjustAxis, deltaDegrees: number)
+				applyBridgeYaw(deltaDegrees)
+			end,
+			EndRotate = endBridgeYaw,
 		}),
 		-- Whole-intersection move (arrows + free drag) and yaw ring, shown at
 		-- the intersection's centre when one of its ends is selected
@@ -2057,6 +2190,26 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 					- 2 * ((m:GetAttribute("CrossingWidth") :: number?) or 0)) * 50) / 100
 			end)(),
 			CrossingWidth = (m:GetAttribute("CrossingWidth") :: number?) or 0,
+			-- Konfigurasi khusus BridgeRoad
+			BridgeLength = math.round(selected.Segment.Size.Z * 100) / 100,
+			BridgeHeading = (function()
+				local fwd = selected.Segment.Pivot:VectorToWorldSpace(Vector3.zAxis)
+				return RoadMath.normalizeDir(math.round(math.deg(math.atan2(fwd.X, fwd.Z)) * 10) / 10)
+			end)(),
+			BridgeStyle = (m:GetAttribute("BridgeStyle") :: string?) or "Girder",
+			BridgeStructureHeight = (m:GetAttribute("BridgeStructureHeight") :: number?) or 26,
+			BridgeStructureColor = readCol("BridgeStructureColor", Color3.fromRGB(200, 205, 212)),
+			BridgeStructureMaterial = readMat("BridgeStructureMaterial", Enum.Material.Metal),
+			BridgeRailing = (m:GetAttribute("BridgeRailing") :: string?) or "Barrier",
+			BridgePillarStyle = (m:GetAttribute("BridgePillarStyle") :: string?) or "Columns",
+			BridgePillarSpacing = (m:GetAttribute("BridgePillarSpacing") :: number?) or 48,
+			BridgePillarHeight = (m:GetAttribute("BridgePillarHeight") :: number?) or 30,
+			BridgeHasSnappedPillars = (function()
+				local raw = m:GetAttribute("BridgePillarHeights")
+				return type(raw) == "string" and raw ~= ""
+			end)(),
+			BridgePillarColor = readCol("BridgePillarColor", Color3.fromRGB(156, 163, 175)),
+			BridgePillarMaterial = readMat("BridgePillarMaterial", Enum.Material.Concrete),
 		} :: any
 	end
 
@@ -2089,7 +2242,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		if not selected then
 			return
 		end
-		local connections = if selected.Segment.Kind == "Intersection"
+		local connections = if selected.Segment.Kind == "Intersection" or selected.Segment.Kind == "Bridge"
 			then collectIntersectionConnections(selected.Segment)
 			else nil
 		beginRecording("Edit Road")
@@ -2100,12 +2253,12 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			local clamped = math.clamp(value, 0.2, 120)
 			local model = selected.Segment.Model
 			model:SetAttribute("RoadThickness", clamped)
-			if selected.Segment.Kind == "Intersection" then
-				-- Sesuaikan ujung semua jalan yang terhubung ke perempatan agar menanjak/menurun mulus
+			if selected.Segment.Kind == "Intersection" or selected.Segment.Kind == "Bridge" then
+				-- Sesuaikan ujung semua jalan yang terhubung ke perempatan/jembatan agar menanjak/menurun mulus
 				if connections then
 					for _, conn in connections do
 						local rInfo = RoadMath.getSegmentInfo(conn.Ref.Model)
-						if rInfo and rInfo.Kind ~= "Intersection" then
+						if rInfo and rInfo.Kind ~= "Intersection" and rInfo.Kind ~= "Bridge" then
 							setEndpointEffectiveThickness(rInfo, conn.Ref.Id, clamped)
 							pcall(function()
 								(conn.Ref.Model :: any):ForceGeneration()
@@ -2126,11 +2279,11 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				local diffRed = tRed ~= nil and math.abs(tRed - clamped) >= 1e-3
 
 				if diffBlue and diffRed then
-					-- Kedua ujung terhubung ke partner yang berbeda tebal: jika partner bukan Intersection,
+					-- Kedua ujung terhubung ke partner yang berbeda tebal: jika partner bukan Intersection/Bridge,
 					-- biarkan segmen tengah ini jadi tebal baru dan partner menanjak halus menemuinya.
-					local blueIsIx = pBlue ~= nil and pBlue.Segment.Kind == "Intersection"
-					local redIsIx = pRed ~= nil and pRed.Segment.Kind == "Intersection"
-					if not blueIsIx and pBlue then
+					local blueIsFixed = pBlue ~= nil and (pBlue.Segment.Kind == "Intersection" or pBlue.Segment.Kind == "Bridge")
+					local redIsFixed = pRed ~= nil and (pRed.Segment.Kind == "Intersection" or pRed.Segment.Kind == "Bridge")
+					if not blueIsFixed and pBlue then
 						setEndThicknessAttribute(model, "Blue", 0)
 						setEndpointEffectiveThickness(pBlue.Segment, pBlue.Id, clamped)
 						pcall(function()
@@ -2139,7 +2292,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 					else
 						setEndThicknessAttribute(model, "Blue", tBlue :: number)
 					end
-					if not redIsIx and pRed then
+					if not redIsFixed and pRed then
 						setEndThicknessAttribute(model, "Red", 0)
 						setEndpointEffectiveThickness(pRed.Segment, pRed.Id, clamped)
 						pcall(function()
@@ -2154,12 +2307,16 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				end
 			end
 		else
+			-- Jika tinggi pilar manual diedit, bersihkan override raycast lama agar perubahan langsung terlihat
+			if name == "BridgePillarHeight" or name == "BridgePillarSpacing" then
+				selected.Segment.Model:SetAttribute("BridgePillarHeights", "")
+			end
 			selected.Segment.Model:SetAttribute(name, value)
 		end
 		pcall(function()
 			(selected.Segment.Model :: any):ForceGeneration()
 		end)
-		if connections then
+		if connections and selected.Segment.Kind == "Intersection" then
 			-- Geometry-affecting attributes (like the intersection angle)
 			-- move the exits; keep the joined roads sealed
 			reseatConnectedEnds(selected.Segment.Model, connections)
@@ -2179,16 +2336,16 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		local clamped = math.clamp(value, 0.2, 120)
 		local partner = getPartnerEndpoint()
 		beginRecording("Set Node Thickness")
-		if selected.Segment.Kind == "Intersection" then
+		if selected.Segment.Kind == "Intersection" or selected.Segment.Kind == "Bridge" then
 			local connections = collectIntersectionConnections(selected.Segment)
-			ensureRoaderGenerator(selected.Segment.Model, "Intersection")
+			ensureRoaderGenerator(selected.Segment.Model, selected.Segment.Kind)
 			selected.Segment.Model:SetAttribute("RoadThickness", clamped)
 			pcall(function()
 				(selected.Segment.Model :: any):ForceGeneration()
 			end)
 			for _, conn in connections do
 				local rInfo = RoadMath.getSegmentInfo(conn.Ref.Model)
-				if rInfo and rInfo.Kind ~= "Intersection" then
+				if rInfo and rInfo.Kind ~= "Intersection" and rInfo.Kind ~= "Bridge" then
 					setEndpointEffectiveThickness(rInfo, conn.Ref.Id, clamped)
 					pcall(function()
 						(conn.Ref.Model :: any):ForceGeneration()
@@ -2201,9 +2358,9 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				(selected.Segment.Model :: any):ForceGeneration()
 			end)
 			if partner then
-				if partner.Segment.Kind == "Intersection" then
+				if partner.Segment.Kind == "Intersection" or partner.Segment.Kind == "Bridge" then
 					local connections = collectIntersectionConnections(partner.Segment)
-					ensureRoaderGenerator(partner.Segment.Model, "Intersection")
+					ensureRoaderGenerator(partner.Segment.Model, partner.Segment.Kind)
 					partner.Segment.Model:SetAttribute("RoadThickness", clamped)
 					pcall(function()
 						(partner.Segment.Model :: any):ForceGeneration()
@@ -2211,7 +2368,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 					for _, conn in connections do
 						if conn.Ref.Model ~= selected.Segment.Model then
 							local rInfo = RoadMath.getSegmentInfo(conn.Ref.Model)
-							if rInfo and rInfo.Kind ~= "Intersection" then
+							if rInfo and rInfo.Kind ~= "Intersection" and rInfo.Kind ~= "Bridge" then
 								setEndpointEffectiveThickness(rInfo, conn.Ref.Id, clamped)
 								pcall(function()
 									(conn.Ref.Model :: any):ForceGeneration()
@@ -2247,8 +2404,8 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			return
 		end
 		beginRecording("Smooth Taper Joint")
-		if selected.Segment.Kind == "Intersection" then
-			if partner.Segment.Kind ~= "Intersection" then
+		if selected.Segment.Kind == "Intersection" or selected.Segment.Kind == "Bridge" then
+			if partner.Segment.Kind ~= "Intersection" and partner.Segment.Kind ~= "Bridge" then
 				setEndpointEffectiveThickness(partner.Segment, partner.Id, selThick)
 				pcall(function()
 					(partner.Segment.Model :: any):ForceGeneration()
@@ -2379,7 +2536,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 	-- applying the equivalent world delta to the mated partner end to keep the joint sealed.
 	function session.SetAdjustValue(axis: RoadMath.AdjustAxis, value: number): number
 		local selected = getSelectedEndpoint()
-		if not selected or selected.Segment.Kind == "Intersection" then
+		if not selected or selected.Segment.Kind == "Intersection" or selected.Segment.Kind == "Bridge" then
 			return value
 		end
 		local normalizedValue = RoadMath.normalizeAdjustValue(axis, value)
@@ -2398,7 +2555,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		selected.Segment.Model:SetAttribute(RoadMath.adjustAttributeName(selected.Id, axis), selectedAttr)
 
 		local partner = getPartnerEndpoint()
-		if partner and partner.Segment.Kind ~= "Intersection" then
+		if partner and partner.Segment.Kind ~= "Intersection" and partner.Segment.Kind ~= "Bridge" then
 			ensureRoaderGenerator(partner.Segment.Model, partner.Segment.Kind)
 			local partnerSign = RoadMath.adjustDeltaSign(selected, partner, axis)
 			local partnerName = RoadMath.adjustAttributeName(partner.Id, axis)
@@ -2477,6 +2634,20 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			end
 		end
 
+		local bridgeFarConns: { { Model: Model, Connected: { IntersectionConnection } } } = {}
+		if selected.Segment.Kind == "Bridge" then
+			local farConns = collectBridgeFarConnections(selected.Segment, selected.Id)
+			if #farConns > 0 then
+				table.insert(bridgeFarConns, { Model = selected.Segment.Model, Connected = farConns })
+			end
+		end
+		if partner and partner.Segment.Kind == "Bridge" then
+			local farConns = collectBridgeFarConnections(partner.Segment, partner.Id)
+			if #farConns > 0 then
+				table.insert(bridgeFarConns, { Model = partner.Segment.Model, Connected = farConns })
+			end
+		end
+
 		beginRecording("Set Node Position")
 		ensureRoaderGenerator(selected.Segment.Model, selected.Segment.Kind)
 		local ok, err = pcall(function()
@@ -2509,10 +2680,133 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			end
 		end
 
+		for _, bf in bridgeFarConns do
+			reseatConnectedEnds(bf.Model, bf.Connected)
+		end
+
 		finishRecording()
 		updateDragger()
 		changeSignal:Fire()
 		return roundCoord(if axis == "X" then finalPos.X elseif axis == "Y" then finalPos.Y else finalPos.Z)
+	end
+
+	-- Atur panjang bentang BridgeRoad (16 .. 2000 st) dari UI sambil menjaga ujung seberang tetap diam
+	-- dan menyelaraskan partner yang terhubung di ujung terpilih.
+	function session.SetBridgeLength(length: number): number
+		local selected = getSelectedEndpoint()
+		if not selected or selected.Segment.Kind ~= "Bridge" then
+			return length
+		end
+		local clamped = math.clamp(length, RoadMath.MIN_BRIDGE_LENGTH, 2000)
+		local farId: RoadMath.EndpointId = if selected.Id == "Blue" then "Red" else "Blue"
+		local farEnd = RoadMath.getEndpoint(selected.Segment, farId)
+		local outward = selected.WorldCFrame.LookVector
+		local targetWorld = farEnd.WorldCFrame.Position + outward * clamped
+		local partner = getPartnerEndpoint()
+		local partnerRef: EndpointRef? = if partner and partner.Segment.Kind ~= "Intersection"
+			then { Model = partner.Segment.Model, Id = partner.Id }
+			else nil
+		local selRef: EndpointRef = { Model = selected.Segment.Model, Id = selected.Id }
+
+		beginRecording("Set Bridge Length")
+		ensureRoaderGenerator(selected.Segment.Model, "Bridge")
+		applySolutionToRef(selRef, RoadMath.solveMove(selected.Segment, selRef.Id, targetWorld))
+		local updated = resolveEndpoint(selRef)
+		if updated and partnerRef then
+			local pInfo = RoadMath.getSegmentInfo(partnerRef.Model)
+			if pInfo then
+				pcall(function()
+					applySolutionToRef(partnerRef, RoadMath.solveMove(pInfo, partnerRef.Id, updated.WorldCFrame.Position))
+				end)
+			end
+		end
+		finishRecording()
+		updateDragger()
+		changeSignal:Fire()
+		return math.round(clamped * 100) / 100
+	end
+
+	-- Putar arah hadap horizontal (Heading / Yaw) seluruh BridgeRoad secara datar berporos pada node terpilih.
+	function session.SetBridgeHeading(degrees: number): number
+		local selected = getSelectedEndpoint()
+		if not selected or selected.Segment.Kind ~= "Bridge" then
+			return degrees
+		end
+		local normalized = RoadMath.normalizeDir(degrees)
+		local model = selected.Segment.Model
+		local anchorWorld = selected.WorldCFrame.Position
+		local connections = collectIntersectionConnections(selected.Segment)
+		local newRot = CFrame.Angles(0, math.rad(normalized), 0)
+		local localSel = RoadMath.localEndpointFrame("Bridge", selected.Segment.Size, selected.Segment.Width, false, selected.Id).Position
+		local newPivot = newRot + (anchorWorld - newRot:VectorToWorldSpace(localSel))
+
+		beginRecording("Set Bridge Heading")
+		ensureRoaderGenerator(model, "Bridge")
+		model:PivotTo(newPivot)
+		reseatConnectedEnds(model, connections)
+		finishRecording()
+		updateDragger()
+		changeSignal:Fire()
+		return normalized
+	end
+
+	-- Raycast koordinat dunia setiap posisi pilar BridgeRoad ke Terrain (prioritas 1) atau Baseplate/lantai
+	-- non-jalan, lalu simpan kedalaman masing-masing ke atribut BridgePillarHeights agar pilar pas menyentuh lembah/sungai!
+	function session.SnapBridgePillars()
+		local selected = getSelectedEndpoint()
+		if not selected or selected.Segment.Kind ~= "Bridge" then
+			return
+		end
+		local model = selected.Segment.Model
+		local length = math.max(selected.Segment.Size.Z, RoadMath.MIN_BRIDGE_LENGTH)
+		local spacing = (model:GetAttribute("BridgePillarSpacing") :: number?) or 48
+		local fallbackH = math.clamp((model:GetAttribute("BridgePillarHeight") :: number?) or 30, 2, 300)
+		local pillarZs = RoadMath.bridgePillarLocalZs(length, spacing)
+		local pivot = model:GetPivot()
+		local allRoads = collectAllRoadModels()
+
+		local tParams = RaycastParams.new()
+		tParams.FilterType = Enum.RaycastFilterType.Include
+		tParams.FilterDescendantsInstances = { workspace.Terrain }
+
+		local fParams = RaycastParams.new()
+		fParams.FilterType = Enum.RaycastFilterType.Exclude
+		fParams.FilterDescendantsInstances = allRoads
+
+		local heightsStr: { string } = {}
+		local hitAny = false
+		for _, pz in pillarZs do
+			local worldDeckBottom = pivot * Vector3.new(0, 0, pz)
+			local origin = worldDeckBottom + Vector3.new(0, 1, 0)
+			local rayDir = Vector3.new(0, -320, 0)
+			local hit = workspace:Raycast(origin, rayDir, tParams)
+			if not hit then
+				hit = workspace:Raycast(origin, rayDir, fParams)
+			end
+			if hit then
+				hitAny = true
+				-- Tambah 0.5 stud agar tapak pondasi (footing) tertanam mantap di tanah miring tanpa celah melayang
+				local depth = math.clamp((worldDeckBottom.Y - hit.Position.Y) + 0.5, 2, 300)
+				table.insert(heightsStr, string.format("%.2f", depth))
+			else
+				table.insert(heightsStr, string.format("%.2f", fallbackH))
+			end
+		end
+
+		if not hitAny then
+			warn("Roader: No terrain or ground found below bridge pillars.")
+			return
+		end
+
+		beginRecording("Snap Bridge Pillars")
+		ensureRoaderGenerator(model, "Bridge")
+		model:SetAttribute("BridgePillarHeights", table.concat(heightsStr, ","))
+		pcall(function()
+			(model :: any):ForceGeneration()
+		end)
+		finishRecording()
+		updateDragger()
+		changeSignal:Fire()
 	end
 
 	-- Helper bersama untuk SnapStraight & LevelSegment: menggeser satu ujung segmen
@@ -2523,7 +2817,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		resetAttributes: (model: Model) -> ()
 	)
 		local selected = getSelectedEndpoint()
-		if not selected or selected.Segment.Kind == "Intersection" then
+		if not selected or selected.Segment.Kind == "Intersection" or selected.Segment.Kind == "Bridge" then
 			return
 		end
 		local model = selected.Segment.Model
@@ -2807,7 +3101,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		endMove()
 
 		-- Selaraskan Grade dengan kemiringan normal permukaan untuk segmen biasa
-		if selected.Segment.Kind ~= "Intersection" then
+		if selected.Segment.Kind ~= "Intersection" and selected.Segment.Kind ~= "Bridge" then
 			local actualOut = RoadMath.actualOutwardDirection(selected)
 			local lookFlat = Vector3.new(actualOut.X, 0, actualOut.Z)
 			if lookFlat.Magnitude > 1e-3 then
@@ -2844,6 +3138,12 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		beginRecording("Roader Carve & Fill Terrain")
 		local carved = 0
 		for _, model in targets do
+			local segInfo = RoadMath.getSegmentInfo(model)
+			local isBridge = segInfo ~= nil and segInfo.Kind == "Bridge"
+			-- Pada Carve & Fill All Terrain, lewati BridgeRoad agar sungai/lembah di bawah jembatan tidak tertimbun tanah!
+			if isBridge and allRoads then
+				continue
+			end
 			local roadThick = math.clamp((model:GetAttribute("RoadThickness") :: number?) or 2, 0.2, 120)
 			local thickB = model:GetAttribute("RoadThicknessBlue")
 			local thickR = model:GetAttribute("RoadThicknessRed")
@@ -2884,8 +3184,10 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 					end
 					-- 1. Bersihkan udara di atas permukaan jalan (clearance 14 stud)
 					terrain:FillBlock(topCF * CFrame.new(0, curbH + 7.25, 0), Vector3.new(spanA, 14, spanB), Enum.Material.Air)
-					-- 2. Timbun tanah padat di bawah dasar ketebalan jalan
-					terrain:FillBlock(topCF * CFrame.new(0, -(roadThick + 4.8), 0), Vector3.new(spanA + 3, 10, spanB + 3), Enum.Material.Ground)
+					-- 2. Timbun tanah padat di bawah dasar ketebalan jalan (dilewati khusus BridgeRoad agar ruang bawah jembatan tetap kosong)
+					if not isBridge then
+						terrain:FillBlock(topCF * CFrame.new(0, -(roadThick + 4.8), 0), Vector3.new(spanA + 3, 10, spanB + 3), Enum.Material.Ground)
+					end
 					carved += 1
 					if carved % 16 == 0 then
 						task.wait()

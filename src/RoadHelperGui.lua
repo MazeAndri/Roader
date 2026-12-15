@@ -136,6 +136,12 @@ local function getStatusMeta(state: createRoadSession.SelectionState): (string, 
 		else
 			return "Connected Exit", "Linked to an adjoining road segment.", Colors.ACCENT_GREEN, "Junction"
 		end
+	elseif segKind == "Bridge" then
+		if state.Kind == "open" then
+			return "Bridge Endpoint", "Drag arrows for length/height, green ring for heading.", Color3.fromRGB(52, 211, 153), "Bridge"
+		else
+			return "Bridge Joint", "Bridge stays level — move Y to raise deck and ramps.", Colors.ACCENT_GREEN, "Bridge"
+		end
 	elseif state.Kind == "open" then
 		return "Open Endpoint", "Drag arrows to move, rings to angle, cones to extend.", Colors.ACCENT_BLUE_HOVER, segKind
 	else
@@ -252,6 +258,8 @@ local function ParametersPanel(props: {
 	UpdatedSettings: () -> (),
 	SetAdjustValue: (axis: RoadMath.AdjustAxis, value: number) -> number?,
 	SetNodePositionAxis: (axis: "X" | "Y" | "Z", value: number) -> number?,
+	SetBridgeLength: (length: number) -> number?,
+	SetBridgeHeading: (degrees: number) -> number?,
 	SnapStraight: () -> (),
 	LevelSegment: () -> (),
 	SetBlend: (value: boolean) -> (),
@@ -291,6 +299,47 @@ local function ParametersPanel(props: {
 		}),
 	})
 
+	if (state :: any).SegmentKind == "Bridge" then
+		local s = state :: any
+		return e(SubPanel, {
+			Title = "Transform",
+			Padding = UDim.new(0, 6),
+			LayoutOrder = props.LayoutOrder,
+		}, {
+			NodePosition = positionBlock,
+			PosDivider = e(SubtleDivider, {
+				LayoutOrder = 2,
+			}),
+			SpanLengthInput = e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Total straight span length of this bridge in studs (16 to 2000). Keeps the bridge strictly flat.",
+				}),
+				LayoutOrder = 3,
+				Subject = e(NumberInput, {
+					Label = "Span Length",
+					Unit = "st",
+					Value = s.BridgeLength,
+					ValueEntered = function(value: number): number?
+						return props.SetBridgeLength(value)
+					end,
+				}),
+			}),
+			HeadingInput = e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Horizontal compass direction (Yaw) of the whole bridge in degrees (-180° to 180°). Bridges stay level without tilt.",
+				}),
+				LayoutOrder = 4,
+				Subject = e(NumberInput, {
+					Label = "Heading",
+					Unit = "°",
+					Value = s.BridgeHeading,
+					ValueEntered = function(value: number): number?
+						return props.SetBridgeHeading(value)
+					end,
+				}),
+			}),
+		})
+	end
 	if (state :: any).SegmentKind == "Intersection" then
 		return e(SubPanel, {
 			Title = "Transform",
@@ -436,6 +485,231 @@ local function ParametersPanel(props: {
 				}),
 			}),
 		}),
+	})
+end
+
+local BRIDGE_STYLES = {
+	{ Id = "Girder", Label = "Girder" },
+	{ Id = "Truss", Label = "Truss" },
+	{ Id = "Arch", Label = "Arch" },
+	{ Id = "CableStayed", Label = "Cable" },
+}
+local BRIDGE_RAILINGS = { "Barrier", "Metal", "None" }
+local BRIDGE_PILLAR_STYLES = { "Columns", "Pier", "None" }
+
+-- Kartu konfigurasi struktur khusus BridgeRoad (4 gaya jembatan, railing, & pilar + Snap Pillars to Ground)
+local function BridgePanel(props: {
+	SelectionState: createRoadSession.SelectionState,
+	SetSegmentAttribute: (name: string, value: any) -> (),
+	SnapBridgePillars: () -> (),
+	LayoutOrder: number?,
+})
+	local state = props.SelectionState
+	if state.Kind == "none" or (state :: any).SegmentKind ~= "Bridge" then
+		return nil :: any
+	end
+	local s = state :: any
+	local style: string = s.BridgeStyle or "Girder"
+	local pillarStyle: string = s.BridgePillarStyle or "Columns"
+	local hasSuperstructure = style ~= "Girder"
+	local hasPillars = pillarStyle ~= "None"
+
+	local styleChips: { [string]: any } = {}
+	for idx, item in BRIDGE_STYLES do
+		styleChips[item.Id] = e(ChipForToggle, {
+			Text = item.Label,
+			IsCurrent = style == item.Id,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.SetSegmentAttribute("BridgeStyle", item.Id)
+			end,
+		})
+	end
+
+	local railChips: { [string]: any } = {}
+	for idx, mode in BRIDGE_RAILINGS do
+		railChips[mode] = e(ChipForToggle, {
+			Text = mode,
+			IsCurrent = (s.BridgeRailing or "Barrier") == mode,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.SetSegmentAttribute("BridgeRailing", mode)
+			end,
+		})
+	end
+
+	local pillarChips: { [string]: any } = {}
+	for idx, mode in BRIDGE_PILLAR_STYLES do
+		pillarChips[mode] = e(ChipForToggle, {
+			Text = mode,
+			IsCurrent = pillarStyle == mode,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.SetSegmentAttribute("BridgePillarStyle", mode)
+			end,
+		})
+	end
+
+	local nextOrder = createNextOrder()
+	return e(SubPanel, {
+		Title = "Bridge Structure",
+		Padding = UDim.new(0, 6),
+		LayoutOrder = props.LayoutOrder,
+	}, {
+		StyleLabel = e(FieldSubLabel, { Text = "Bridge Style", LayoutOrder = nextOrder() }),
+		StyleRow = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "<b>Girder</b>: highway flyover / viaduct.\n<b>Truss</b>: steel lattice frame.\n<b>Arch</b>: parabolic tied-arch.\n<b>Cable</b>: pylon cable-stayed bridge.",
+			}),
+			LayoutOrder = nextOrder(),
+			Subject = e(SegmentedTrack, { Children = styleChips }),
+		}),
+		StructureHeight = if hasSuperstructure
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Height of the truss frame, arch crown, or cable pylons above the road deck in studs.",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(NumberInput, {
+					Label = "Structure Height",
+					Unit = "st",
+					Value = s.BridgeStructureHeight,
+					ValueEntered = function(value: number): number?
+						local minH = if style == "CableStayed" then 24 else 10
+						local h = math.clamp(value, minH, 180)
+						props.SetSegmentAttribute("BridgeStructureHeight", h)
+						return h
+					end,
+				}),
+			})
+			else nil,
+		StructureColor = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "Color of bridge girders, trusses, arches, or cable pylons.",
+			}),
+			LayoutOrder = nextOrder(),
+			Subject = e(ColorInput, {
+				Label = "Structure Color",
+				Value = s.BridgeStructureColor,
+				Swatches = SURFACE_SWATCHES,
+				ValueChanged = function(c: Color3)
+					props.SetSegmentAttribute("BridgeStructureColor", c)
+				end,
+			}),
+		}),
+		StructureMaterial = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "Material of the bridge superstructure and under-deck girders.",
+			}),
+			LayoutOrder = nextOrder(),
+			Subject = e(MaterialInput, {
+				Label = "Structure Material",
+				Value = s.BridgeStructureMaterial,
+				ValueChanged = function(mat: Enum.Material)
+					props.SetSegmentAttribute("BridgeStructureMaterial", mat)
+				end,
+			}),
+		}),
+		RailingLabel = e(FieldSubLabel, { Text = "Bridge Railing", LayoutOrder = nextOrder() }),
+		RailingRow = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "Safety parapet walls or steel bridge railings along both outer edges of the deck.",
+			}),
+			LayoutOrder = nextOrder(),
+			Subject = e(SegmentedTrack, { Children = railChips }),
+		}),
+		PillarDivider = e(SubtleDivider, { LayoutOrder = nextOrder() }),
+		PillarLabel = e(FieldSubLabel, { Text = "Support Pillars", LayoutOrder = nextOrder() }),
+		PillarRow = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "<b>Columns</b>: pier cap + twin/triple round columns.\n<b>Pier</b>: solid hammerhead T-pier.\n<b>None</b>: floating span without piers.",
+			}),
+			LayoutOrder = nextOrder(),
+			Subject = e(SegmentedTrack, { Children = pillarChips }),
+		}),
+		PillarSpacing = if hasPillars
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Distance in studs between support pillars along the bridge span.",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(NumberInput, {
+					Label = "Pillar Spacing",
+					Unit = "st",
+					Value = s.BridgePillarSpacing,
+					ValueEntered = function(value: number): number?
+						local sp = math.clamp(value, 16, 200)
+						props.SetSegmentAttribute("BridgePillarSpacing", sp)
+						return sp
+					end,
+				}),
+			})
+			else nil,
+		PillarHeight = if hasPillars
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Uniform downward height of support pillars from the bottom of the bridge deck. Or click Snap Pillars to Ground below for uneven valleys.",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(NumberInput, {
+					Label = "Pillar Height",
+					Unit = "st",
+					Value = s.BridgePillarHeight,
+					ValueEntered = function(value: number): number?
+						local h = math.clamp(value, 2, 300)
+						props.SetSegmentAttribute("BridgePillarHeight", h)
+						return h
+					end,
+				}),
+			})
+			else nil,
+		PillarColor = if hasPillars
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Color of the support pillars, pier caps, and footings.",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(ColorInput, {
+					Label = "Pillar Color",
+					Value = s.BridgePillarColor,
+					Swatches = SURFACE_SWATCHES,
+					ValueChanged = function(c: Color3)
+						props.SetSegmentAttribute("BridgePillarColor", c)
+					end,
+				}),
+			})
+			else nil,
+		PillarMaterial = if hasPillars
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Material of the support pillars and footings.",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(MaterialInput, {
+					Label = "Pillar Material",
+					Value = s.BridgePillarMaterial,
+					ValueChanged = function(mat: Enum.Material)
+						props.SetSegmentAttribute("BridgePillarMaterial", mat)
+					end,
+				}),
+			})
+			else nil,
+		SnapPillarsBtn = if hasPillars
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Raycasts each individual pillar straight down to Terrain or Baseplate so every pillar touches uneven valleys or riverbeds accurately.",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(OperationButton, {
+					Text = if s.BridgeHasSnappedPillars then "Re-Snap Pillars to Ground" else "Snap Pillars to Ground",
+					Height = 26,
+					Disabled = false,
+					Color = Colors.ACCENT_BLUE,
+					HoverColor = Colors.ACCENT_BLUE_HOVER,
+					OnClick = props.SnapBridgePillars,
+				}),
+			})
+			else nil,
 	})
 end
 
@@ -767,6 +1041,7 @@ local function SizingPanel(props: {
 	end
 	local s = state :: any
 	local isIntersection = s.SegmentKind == "Intersection"
+	local isFixedThickness = isIntersection or s.SegmentKind == "Bridge"
 	local nodeThick: number = s.NodeThickness or s.RoadThickness or 2
 	local partnerThick: number? = s.PartnerThickness
 	local hasJointThicknessMismatch = state.Kind == "closed"
@@ -831,7 +1106,7 @@ local function SizingPanel(props: {
 				end,
 			}),
 		}),
-		NodeThicknessInput = if not isIntersection
+		NodeThicknessInput = if not isFixedThickness
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "Thickness (+Y) right at this selected node. Changing it creates a smooth ramp (taper) along this segment while keeping the bottom flat.",
@@ -1534,6 +1809,17 @@ local function AddPanel(props: {
 				}),
 			}),
 		}),
+		BridgeButton = e(OperationButton, {
+			Text = "Bridge",
+			Height = 30,
+			Disabled = false,
+			Color = Color3.fromRGB(16, 138, 106),
+			HoverColor = Color3.fromRGB(22, 166, 128),
+			LayoutOrder = nextOrder(),
+			OnClick = function()
+				props.AddSegment("Bridge")
+			end,
+		}),
 	})
 end
 
@@ -1682,6 +1968,9 @@ local function RoadHelperGui(props: {
 	SelectionState: createRoadSession.SelectionState,
 	SetAdjustValue: (axis: RoadMath.AdjustAxis, value: number) -> number?,
 	SetNodePositionAxis: (axis: "X" | "Y" | "Z", value: number) -> number?,
+	SetBridgeLength: (length: number) -> number?,
+	SetBridgeHeading: (degrees: number) -> number?,
+	SnapBridgePillars: () -> (),
 	SnapStraight: () -> (),
 	LevelSegment: () -> (),
 	SetBlend: (value: boolean) -> (),
@@ -1721,10 +2010,18 @@ local function RoadHelperGui(props: {
 			UpdatedSettings = props.UpdatedSettings,
 			SetAdjustValue = props.SetAdjustValue,
 			SetNodePositionAxis = props.SetNodePositionAxis,
+			SetBridgeLength = props.SetBridgeLength,
+			SetBridgeHeading = props.SetBridgeHeading,
 			SnapStraight = props.SnapStraight,
 			LevelSegment = props.LevelSegment,
 			SetBlend = props.SetBlend,
 			SetSegmentAttribute = props.SetSegmentAttribute,
+			LayoutOrder = nextOrder(),
+		}),
+		BridgePanel = e(BridgePanel, {
+			SelectionState = props.SelectionState,
+			SetSegmentAttribute = props.SetSegmentAttribute,
+			SnapBridgePillars = props.SnapBridgePillars,
 			LayoutOrder = nextOrder(),
 		}),
 		RoadSurfacePanel = e(RoadSurfacePanel, {

@@ -1,0 +1,1185 @@
+--!optimize 2
+--!native
+-- Generator prosedural BridgeRoad untuk Roader v2.8.0:
+-- Dek jalan 100% datar & lurus (tidak pernah miring), dasar jalan menempel di Node (Y = 0),
+-- mendukung penuh 3 zona marka, trotoar + kanstin + nat, pagar jembatan, 4 gaya struktur atas
+-- (Girder / Truss / Arch / CableStayed), serta pilar bawah (Columns / Pier / None) dengan
+-- dukungan tinggi per-pilar hasil tombol "Snap Pillars to Ground".
+
+type GenerationFunctionParams<Attributes> = {
+	Attributes: Attributes,
+	Size: Vector3,
+	Pause: (self: GenerationFunctionParams<Attributes>) -> (),
+}
+type GeneratorModuleDefinition<Attributes> = {
+	Attributes: Attributes,
+	OnGenerate: (parameters: GenerationFunctionParams<Attributes>, targetContainer: GeneratedFolder) -> (),
+}
+
+local defaultAttributes = {
+	LaneWidth = 16,
+	LaneCount = 2,
+	SidewalkWidth = 6,
+	RoadThickness = 2,
+	SidewalkHeight = 0.6,
+	SidewalkSide = "Both",
+	Guardrail = "None",
+	AutoProps = "None",
+	PropSpacing = 40,
+	-- Atribut khusus jembatan (BridgeRoad)
+	BridgeStyle = "Girder",
+	BridgeStructureHeight = 26,
+	BridgeStructureColor = Color3.fromRGB(200, 205, 212),
+	BridgeStructureMaterial = Enum.Material.Metal,
+	BridgeRailing = "Barrier",
+	BridgePillarStyle = "Columns",
+	BridgePillarSpacing = 48,
+	BridgePillarHeight = 30,
+	BridgePillarHeights = "",
+	BridgePillarColor = Color3.fromRGB(156, 163, 175),
+	BridgePillarMaterial = Enum.Material.Concrete,
+	-- Marka & tampilan permukaan (konsisten dengan StraightRoadGenerator)
+	TextureLaneMarkings = false,
+	HaveLaneMarkings = true,
+	MarkingStyle = "Dashed",
+	DashLength = 8,
+	DashGap = 10,
+	DashEdgeLines = false,
+	CenterMarkStyle = "Dashed",
+	CenterMarkColor = Color3.fromRGB(244, 205, 47),
+	CenterMarkMaterial = Enum.Material.Sand,
+	CenterMarkLines = 1,
+	CenterMarkWidth = 0.8,
+	CenterMarkLength = 8,
+	CenterMarkGap = 10,
+	SideMarkStyle = "Dashed",
+	SideMarkColor = Color3.fromRGB(220, 220, 218),
+	SideMarkMaterial = Enum.Material.Sand,
+	SideMarkLines = 1,
+	SideMarkWidth = 0.8,
+	SideMarkLength = 8,
+	SideMarkGap = 10,
+	EdgeMarkStyle = "Solid",
+	EdgeMarkColor = Color3.fromRGB(220, 220, 218),
+	EdgeMarkMaterial = Enum.Material.Sand,
+	EdgeMarkLines = 1,
+	EdgeMarkWidth = 0.8,
+	EdgeMarkLength = 8,
+	EdgeMarkGap = 10,
+	EdgeMarkOffset = 2.2,
+	-- Kanstin / Curb & Trotoar Marker + Nat Beton
+	CurbStyle = "Off",
+	CurbColor1 = Color3.fromRGB(236, 236, 236),
+	CurbColor2 = Color3.fromRGB(34, 36, 42),
+	CurbMaterial = Enum.Material.Concrete,
+	CurbWidth = 0.9,
+	CurbStripeLength = 4,
+	SidewalkMarkStyle = "Off",
+	SidewalkMarkColor = Color3.fromRGB(234, 185, 38),
+	SidewalkMarkMaterial = Enum.Material.DiamondPlate,
+	SidewalkMarkLines = 1,
+	SidewalkMarkWidth = 1.0,
+	SidewalkMarkLength = 6,
+	SidewalkMarkGap = 4,
+	SidewalkMarkAlign = "Center",
+	SidewalkMarkOffset = 0,
+	SidewalkJoints = false,
+	SidewalkJointSpacing = 8,
+	LastSidewalkWidth = 6,
+	RoadMaterial = Enum.Material.Concrete,
+	SidewalkMaterial = Enum.Material.Concrete,
+	CenterlineColor = Color3.fromRGB(244, 205, 47),
+	LaneMarkingColor = Color3.fromRGB(163, 161, 165),
+	RoadColor = Color3.fromRGB(128, 128, 136),
+	SidewalkColor = Color3.fromRGB(163, 162, 165),
+}
+
+local SMOOTH = Enum.SurfaceType.Smooth
+local SAND = Enum.Material.Sand
+local MARK_THICKNESS = 0.04
+local CENTER_OFFSET = 1
+local EDGE_INSET = 2.6
+
+local function createPart(name: string, color: Color3, material: Enum.Material, size: Vector3, cframe: CFrame): Part
+	local part = Instance.new("Part")
+	part.Anchored = true
+	part.TopSurface = SMOOTH
+	part.BottomSurface = SMOOTH
+	part.Name = name
+	part.Color = color
+	part.Material = material
+	part.Size = size
+	part.CFrame = cframe
+	return part
+end
+
+-- Batang struktur (balok atau silinder) yang menghubungkan pA ke pB secara presisi di ruang 3D
+local function emitBeam(
+	container: Instance,
+	name: string,
+	pA: Vector3,
+	pB: Vector3,
+	thickX: number,
+	thickY: number,
+	color: Color3,
+	material: Enum.Material,
+	isCylinder: boolean?
+)
+	local diff = pB - pA
+	local len = diff.Magnitude
+	if len < 0.05 then
+		return
+	end
+	local dir = diff / len
+	local upRef = if math.abs(dir.Y) > 0.96 then Vector3.zAxis else Vector3.yAxis
+	local cf = CFrame.lookAt((pA + pB) * 0.5, pB, upRef)
+	local p = Instance.new("Part")
+	p.Anchored = true
+	p.TopSurface = SMOOTH
+	p.BottomSurface = SMOOTH
+	p.Name = name
+	p.Color = color
+	p.Material = material
+	if isCylinder then
+		p.Shape = Enum.PartType.Cylinder
+		-- Sumbu panjang Cylinder Roblox ada di sumbu X lokal; putar +90° terhadap Y agar sejajar LookVector (-Z)
+		p.Size = Vector3.new(len, thickY, thickX)
+		p.CFrame = cf * CFrame.Angles(0, math.pi * 0.5, 0)
+	else
+		p.Size = Vector3.new(thickX, thickY, len)
+		p.CFrame = cf
+	end
+	p.Parent = container
+end
+
+-- Formula identik dengan RoadMath.bridgePillarLocalZs agar posisi pilar & raycast Snap Pillars cocok 1-ke-1
+local function computePillarLocalZs(length: number, spacing: number): { number }
+	local effSpacing = math.clamp(spacing, 16, 200)
+	local endMargin = math.min(12, length * 0.2)
+	local usable = length - 2 * endMargin
+	if usable < 4 then
+		return { 0 }
+	end
+	local count = math.max(1, math.floor(usable / effSpacing) + 1)
+	if count == 1 then
+		return { 0 }
+	end
+	local zs = {}
+	local spanStart = -usable * 0.5
+	local step = usable / (count - 1)
+	for i = 0, count - 1 do
+		table.insert(zs, spanStart + step * i)
+	end
+	return zs
+end
+
+local function parsePillarHeights(raw: any): { number }
+	local out = {}
+	if type(raw) ~= "string" or raw == "" then
+		return out
+	end
+	for token in string.gmatch(raw, "[^,]+") do
+		local n = tonumber(token)
+		if n and n == n then
+			table.insert(out, math.clamp(n, 2, 300))
+		end
+	end
+	return out
+end
+
+local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
+	Attributes = defaultAttributes,
+	OnGenerate = function(parameters: GenerationFunctionParams<typeof(defaultAttributes)>, targetContainer: GeneratedFolder)
+		local attributes = parameters.Attributes
+		local size = parameters.Size
+
+		local function resolveMaterial(val: any, fallback: Enum.Material): Enum.Material
+			if typeof(val) == "EnumItem" and (val :: EnumItem).EnumType == Enum.Material then
+				return val :: Enum.Material
+			elseif type(val) == "string" then
+				local ok, mat = pcall(function()
+					return (Enum.Material :: any)[val]
+				end)
+				if ok and typeof(mat) == "EnumItem" then
+					return mat :: Enum.Material
+				end
+			end
+			return fallback
+		end
+		local function resolveColor(val: any, fallback: Color3): Color3
+			if typeof(val) == "Color3" then
+				return val :: Color3
+			end
+			return fallback
+		end
+
+		local laneCount = math.max(if type(attributes.LaneCount) == "number" then math.round(attributes.LaneCount) else 2, 1)
+		local laneWidth = math.max(if type(attributes.LaneWidth) == "number" then attributes.LaneWidth else 16, 4)
+		local sidewalkWidth = math.max(if type(attributes.SidewalkWidth) == "number" then attributes.SidewalkWidth else 0, 0)
+		local roadThickness = math.clamp(if type(attributes.RoadThickness) == "number" then attributes.RoadThickness else 2, 0.2, 120)
+		local curbHeight = math.clamp(if type(attributes.SidewalkHeight) == "number" then attributes.SidewalkHeight else 0.6, 0, 8)
+		local sidewalkSide = if type(attributes.SidewalkSide) == "string" then attributes.SidewalkSide else "Both"
+		local guardrail = if type(attributes.Guardrail) == "string" then attributes.Guardrail else "None"
+		local autoProps = if type(attributes.AutoProps) == "string" then attributes.AutoProps else "None"
+		local propSpacing = math.clamp(if type(attributes.PropSpacing) == "number" then attributes.PropSpacing else 40, 12, 160)
+
+		local roadColor = resolveColor(attributes.RoadColor, Color3.fromRGB(128, 128, 136))
+		local roadMaterial = resolveMaterial(attributes.RoadMaterial, Enum.Material.Concrete)
+		local sidewalkColor = resolveColor(attributes.SidewalkColor, Color3.fromRGB(163, 162, 165))
+		local sidewalkMaterial = resolveMaterial(attributes.SidewalkMaterial, Enum.Material.Concrete)
+
+		-- Konfigurasi jembatan
+		local bridgeStyle = if type(attributes.BridgeStyle) == "string" then attributes.BridgeStyle else "Girder"
+		local bridgeStructH = math.clamp(if type(attributes.BridgeStructureHeight) == "number" then attributes.BridgeStructureHeight else 26, 8, 180)
+		local bridgeStructColor = resolveColor(attributes.BridgeStructureColor, Color3.fromRGB(200, 205, 212))
+		local bridgeStructMat = resolveMaterial(attributes.BridgeStructureMaterial, Enum.Material.Metal)
+		local bridgeRailing = if type(attributes.BridgeRailing) == "string" then attributes.BridgeRailing else "Barrier"
+		local pillarStyle = if type(attributes.BridgePillarStyle) == "string" then attributes.BridgePillarStyle else "Columns"
+		local pillarSpacing = math.clamp(if type(attributes.BridgePillarSpacing) == "number" then attributes.BridgePillarSpacing else 48, 16, 200)
+		local pillarHeight = math.clamp(if type(attributes.BridgePillarHeight) == "number" then attributes.BridgePillarHeight else 30, 2, 300)
+		local customPillarHeights = parsePillarHeights(attributes.BridgePillarHeights)
+		local pillarColor = resolveColor(attributes.BridgePillarColor, Color3.fromRGB(156, 163, 175))
+		local pillarMat = resolveMaterial(attributes.BridgePillarMaterial, Enum.Material.Concrete)
+
+		-- Dimensi dek jembatan (selalu lurus & datar, dasar di bottom = 0)
+		local length = math.max(size.Z, 16)
+		local halfZ = length * 0.5
+		local width = laneCount * laneWidth + 2 * sidewalkWidth
+		local halfWidth = width * 0.5
+		local roadHalfWidth = halfWidth - sidewalkWidth
+		local bottom = -size.Y * 0.5 -- selalu 0 karena Size.Y = 0
+		local hRoadTop = bottom + roadThickness
+		local hSideTop = bottom + roadThickness + curbHeight
+		local hasLeftSide = sidewalkWidth > 0 and (sidewalkSide == "Both" or sidewalkSide == "Left")
+		local hasRightSide = sidewalkWidth > 0 and (sidewalkSide == "Both" or sidewalkSide == "Right")
+
+		local function sideTopY(sgn: number): number
+			local hasSide = (sgn < 0 and hasLeftSide) or (sgn > 0 and hasRightSide)
+			return if hasSide then hSideTop else hRoadTop
+		end
+
+		------------------------------------------------------------------------
+		-- 1. DEK ASPAL & TROTOAR + KANSTIN + NAT + MARKA TROTOAR
+		------------------------------------------------------------------------
+		local asphalt = createPart(
+			"Fill",
+			roadColor,
+			roadMaterial,
+			Vector3.new(roadHalfWidth * 2, roadThickness, length),
+			CFrame.new(0, bottom + roadThickness * 0.5, 0)
+		)
+		asphalt.Parent = targetContainer
+
+		-- Strip sambungan ekspansi (expansion joint) tipis di kedua ujung dek jembatan
+		local expColor = roadColor:Lerp(Color3.fromRGB(24, 26, 30), 0.65)
+		for _, zSign in { -1, 1 } do
+			local ej = createPart(
+				"BridgeExpansionJoint",
+				expColor,
+				Enum.Material.Metal,
+				Vector3.new(roadHalfWidth * 2, 0.02, 0.24),
+				CFrame.new(0, hRoadTop + 0.01, zSign * (halfZ - 0.14))
+			)
+			ej.CanCollide = false
+			ej.Parent = targetContainer
+		end
+
+		local curbStyle = if type(attributes.CurbStyle) == "string" then attributes.CurbStyle else "Off"
+		local curbColor1 = resolveColor(attributes.CurbColor1, Color3.fromRGB(236, 236, 236))
+		local curbColor2 = resolveColor(attributes.CurbColor2, Color3.fromRGB(34, 36, 42))
+		local curbMaterial = resolveMaterial(attributes.CurbMaterial, Enum.Material.Concrete)
+		local curbWidth = math.clamp(if type(attributes.CurbWidth) == "number" then attributes.CurbWidth else 0.9, 0.2, 6)
+		local curbStripeLength = math.clamp(if type(attributes.CurbStripeLength) == "number" then attributes.CurbStripeLength else 4, 0.8, 40)
+
+		if sidewalkWidth > 0 then
+			local sideTotalThick = roadThickness + curbHeight
+			local hasCurb = curbStyle ~= "Off"
+			local effCurbW = if hasCurb then math.min(curbWidth, sidewalkWidth) else 0
+			local walkInnerAbs = roadHalfWidth + effCurbW
+			local walkSpanAbs = halfWidth - walkInnerAbs
+
+			local swJointsEnabled = attributes.SidewalkJoints == true
+			local swJointSpacing = math.clamp(if type(attributes.SidewalkJointSpacing) == "number" then attributes.SidewalkJointSpacing else 8, 2, 40)
+
+			local swMarkStyle = if type(attributes.SidewalkMarkStyle) == "string" then attributes.SidewalkMarkStyle else "Off"
+			local swMarkColor = resolveColor(attributes.SidewalkMarkColor, Color3.fromRGB(234, 185, 38))
+			local swMarkMat = resolveMaterial(attributes.SidewalkMarkMaterial, Enum.Material.DiamondPlate)
+			local swMarkLines = math.clamp(if type(attributes.SidewalkMarkLines) == "number" then math.round(attributes.SidewalkMarkLines) else 1, 1, 3)
+			local swMarkWidth = math.clamp(if type(attributes.SidewalkMarkWidth) == "number" then attributes.SidewalkMarkWidth else 1.0, 0.15, 6)
+			local swMarkLen = math.clamp(if type(attributes.SidewalkMarkLength) == "number" then attributes.SidewalkMarkLength else 6, 0.5, 60)
+			local swMarkGap = math.clamp(if type(attributes.SidewalkMarkGap) == "number" then attributes.SidewalkMarkGap else 4, 0.5, 60)
+			local swMarkAlign = if type(attributes.SidewalkMarkAlign) == "string" then attributes.SidewalkMarkAlign else "Center"
+			local swMarkOffset = math.clamp(if type(attributes.SidewalkMarkOffset) == "number" then attributes.SidewalkMarkOffset else 0, -20, 20)
+
+			for _, sgn in { -1, 1 } do
+				local drawSide = (sgn < 0 and hasLeftSide) or (sgn > 0 and hasRightSide)
+				if not drawSide then
+					-- Sisi trotoar dimatikan: isi bahu setinggi aspal agar lebar bounding pas
+					local shoulder = createPart(
+						"Fill",
+						roadColor,
+						roadMaterial,
+						Vector3.new(sidewalkWidth, roadThickness, length),
+						CFrame.new(sgn * (roadHalfWidth + sidewalkWidth * 0.5), bottom + roadThickness * 0.5, 0)
+					)
+					shoulder.Parent = targetContainer
+					continue
+				end
+
+				-- Badan trotoar (mundur selebar effCurbW agar 0% overlap dengan kanstin)
+				if walkSpanAbs > 0.02 then
+					local swCenterX = sgn * (walkInnerAbs + walkSpanAbs * 0.5)
+					local sw = createPart(
+						"Fill",
+						sidewalkColor,
+						sidewalkMaterial,
+						Vector3.new(walkSpanAbs, sideTotalThick, length),
+						CFrame.new(swCenterX, bottom + sideTotalThick * 0.5, 0)
+					)
+					sw.Parent = targetContainer
+				end
+
+				-- Kanstin / Curb (Solid atau Striped belang 2 warna)
+				if hasCurb and effCurbW > 0.02 then
+					local curbCenterX = sgn * (roadHalfWidth + effCurbW * 0.5)
+					if curbStyle == "Striped" then
+						local kMax = math.min(400, math.ceil(length / curbStripeLength))
+						local blockLen = length / kMax
+						for k = 0, kMax - 1 do
+							local zMid = -halfZ + (k + 0.5) * blockLen
+							local col = if (k % 2 == 0) then curbColor1 else curbColor2
+							local cp = createPart(
+								"Fill",
+								col,
+								curbMaterial,
+								Vector3.new(effCurbW, sideTotalThick, blockLen),
+								CFrame.new(curbCenterX, bottom + sideTotalThick * 0.5, zMid)
+							)
+							cp.Parent = targetContainer
+							if k % 30 == 0 then
+								parameters:Pause()
+							end
+						end
+					else
+						local cp = createPart(
+							"Fill",
+							curbColor1,
+							curbMaterial,
+							Vector3.new(effCurbW, sideTotalThick, length),
+							CFrame.new(curbCenterX, bottom + sideTotalThick * 0.5, 0)
+						)
+						cp.Parent = targetContainer
+					end
+				end
+
+				-- Nat beton melintang trotoar
+				if swJointsEnabled and walkSpanAbs > 0.2 and length > swJointSpacing then
+					local jointColor = sidewalkColor:Lerp(Color3.fromRGB(22, 24, 28), 0.42)
+					local swCenterX = sgn * (walkInnerAbs + walkSpanAbs * 0.5)
+					local kMax = math.min(300, math.floor((length - 0.5) / swJointSpacing))
+					for k = 1, kMax do
+						local zPos = -halfZ + k * swJointSpacing
+						local jp = createPart(
+							"SidewalkJoint",
+							jointColor,
+							Enum.Material.SmoothPlastic,
+							Vector3.new(walkSpanAbs, 0.03, 0.14),
+							CFrame.new(swCenterX, hSideTop + 0.02, zPos)
+						)
+						jp.CanCollide = false
+						jp.Parent = targetContainer
+						if k % 30 == 0 then
+							parameters:Pause()
+						end
+					end
+				end
+
+				-- Marka trotoar (Guiding Block / Bike Lane)
+				if swMarkStyle ~= "Off" and walkSpanAbs > 0.25 then
+					local mw = math.min(swMarkWidth, walkSpanAbs * 0.8)
+					local pitch = mw + math.max(mw * 0.75, 0.3)
+					local bundleHalf = ((swMarkLines - 1) * pitch + mw) * 0.5
+					local baseDist: number
+					if swMarkAlign == "Inner" then
+						baseDist = walkInnerAbs + bundleHalf + 0.35 + swMarkOffset
+					elseif swMarkAlign == "Outer" then
+						baseDist = halfWidth - bundleHalf - 0.35 - swMarkOffset
+					else
+						baseDist = (walkInnerAbs + halfWidth) * 0.5 + swMarkOffset
+					end
+					local minDist = walkInnerAbs + bundleHalf
+					local maxDist = math.max(minDist, halfWidth - bundleHalf)
+					baseDist = math.clamp(baseDist, minDist, maxDist)
+					local yMark = hSideTop + 0.05
+
+					for kLine = 1, swMarkLines do
+						local lineOff = (kLine - (swMarkLines + 1) * 0.5) * pitch
+						local lat = sgn * (baseDist + lineOff)
+						if swMarkStyle == "Dashed" then
+							local period = swMarkLen + swMarkGap
+							local phaseShift = -swMarkGap * 0.5
+							local a, b = phaseShift, length + phaseShift
+							local emitted = 0
+							for k = math.floor(a / period), math.floor(b / period) do
+								local cA = math.max(a, k * period)
+								local cB = math.min(b, k * period + swMarkLen)
+								if cB - cA > 0.05 then
+									local segL = cB - cA
+									local zMid = -halfZ + ((cA + cB) * 0.5 - phaseShift)
+									local mp = createPart(
+										"SidewalkMarking",
+										swMarkColor,
+										swMarkMat,
+										Vector3.new(mw, MARK_THICKNESS, segL),
+										CFrame.new(lat, yMark, zMid)
+									)
+									mp.CanCollide = false
+									mp.Parent = targetContainer
+									emitted += 1
+									if emitted >= 400 then
+										break
+									end
+								end
+							end
+						else
+							local mp = createPart(
+								"SidewalkMarking",
+								swMarkColor,
+								swMarkMat,
+								Vector3.new(mw, MARK_THICKNESS, length),
+								CFrame.new(lat, yMark, 0)
+							)
+							mp.CanCollide = false
+							mp.Parent = targetContainer
+						end
+					end
+				end
+			end
+		end
+
+		------------------------------------------------------------------------
+		-- 2. MARKA JALAN (3 ZONA: CENTER / SIDE / EDGE)
+		------------------------------------------------------------------------
+		local haveLaneMarkings = attributes.HaveLaneMarkings ~= false
+		local textureLaneMarkings = attributes.TextureLaneMarkings == true
+		if haveLaneMarkings then
+			local legacyStyle = if type(attributes.MarkingStyle) == "string" then attributes.MarkingStyle else "Dashed"
+			local legacyDashLen = math.clamp(if type(attributes.DashLength) == "number" then attributes.DashLength else 8, 0.5, 60)
+			local legacyDashGap = math.clamp(if type(attributes.DashGap) == "number" then attributes.DashGap else 10, 0.5, 60)
+			local legacyEdgeDashed = attributes.DashEdgeLines == true
+			local legacyCenterCol = resolveColor(attributes.CenterlineColor, Color3.fromRGB(244, 205, 47))
+			local legacyLaneCol = resolveColor(attributes.LaneMarkingColor, Color3.fromRGB(220, 220, 218))
+
+			local function readZone(prefix: string, defStyle: string, defCol: Color3, defLines: number, defLen: number, defGap: number)
+				local st = attributes[prefix .. "Style"]
+				local col = attributes[prefix .. "Color"]
+				local mat = attributes[prefix .. "Material"]
+				local lines = attributes[prefix .. "Lines"]
+				local w = attributes[prefix .. "Width"]
+				local len = attributes[prefix .. "Length"]
+				local gap = attributes[prefix .. "Gap"]
+				return {
+					style = if type(st) == "string" then st else defStyle,
+					color = resolveColor(col, defCol),
+					material = resolveMaterial(mat, SAND),
+					lines = math.clamp(if type(lines) == "number" then math.round(lines) else defLines, 1, 3),
+					width = math.clamp(if type(w) == "number" then w else 0.8, 0.15, 4),
+					length = math.clamp(if type(len) == "number" then len else defLen, 0.5, 60),
+					gap = math.clamp(if type(gap) == "number" then gap else defGap, 0.5, 60),
+				}
+			end
+
+			local defCenterStyle = if legacyStyle == "DoubleSolid" or legacyStyle == "Solid" then "Solid" else "Dashed"
+			local defCenterLines = if legacyStyle == "DoubleSolid" then 2 else 1
+			local defEdgeStyle = if legacyEdgeDashed then "Dashed" else "Solid"
+			local centerCfg = readZone("CenterMark", defCenterStyle, legacyCenterCol, defCenterLines, legacyDashLen, legacyDashGap)
+			local sideCfg = readZone("SideMark", "Dashed", legacyLaneCol, 1, legacyDashLen, legacyDashGap)
+			local edgeCfg = readZone("EdgeMark", defEdgeStyle, legacyLaneCol, 1, legacyDashLen, legacyDashGap)
+			local edgeInset = math.clamp(if type(attributes.EdgeMarkOffset) == "number" then attributes.EdgeMarkOffset else EDGE_INSET, 0.4, math.max(roadHalfWidth - 0.5, 0.4))
+			local edgeLine = roadHalfWidth - edgeInset
+
+			local laneMarkings = {}
+			local function addBundle(baseLat: number, cfg)
+				if cfg.style == "Off" then
+					return
+				end
+				local n = cfg.lines
+				local pitch = cfg.width + math.max(cfg.width * 0.75, 0.35)
+				for k = 1, n do
+					local off = (k - (n + 1) * 0.5) * pitch
+					local lat = baseLat + off
+					if math.abs(lat) < roadHalfWidth - 0.1 then
+						table.insert(laneMarkings, {
+							lat = lat,
+							color = cfg.color,
+							material = cfg.material,
+							width = cfg.width,
+							isDotted = cfg.style == "Dashed",
+							dashLength = cfg.length,
+							dashGap = cfg.gap,
+						})
+					end
+				end
+			end
+
+			local isOneWay = laneCount % 2 == 1
+			if isOneWay then
+				if laneCount == 1 then
+					addBundle(0, centerCfg)
+				else
+					for i = 1, laneCount - 1 do
+						addBundle(-roadHalfWidth + i * laneWidth, sideCfg)
+					end
+				end
+			else
+				addBundle(0, centerCfg)
+				for i = 1, laneCount - 1 do
+					local lat = -roadHalfWidth + i * laneWidth
+					if math.abs(lat) > 0.1 then
+						addBundle(lat, sideCfg)
+					end
+				end
+			end
+			if edgeLine > CENTER_OFFSET then
+				addBundle(-edgeLine, edgeCfg)
+				addBundle(edgeLine, edgeCfg)
+			end
+
+			local yRoadMark = hRoadTop + 0.05
+			local function emitRoadMark(lat: number, zMid: number, segLen: number, cfg, texOffsetU: number)
+				if segLen < 0.05 then
+					return
+				end
+				local part = createPart(
+					"RoadMarking",
+					cfg.color,
+					cfg.material,
+					Vector3.new(segLen, MARK_THICKNESS, cfg.width),
+					CFrame.new(lat, yRoadMark, zMid) * CFrame.Angles(0, math.pi * 0.5, 0)
+				)
+				part.CanCollide = false
+				if textureLaneMarkings then
+					local texture = Instance.new("Texture")
+					texture.Face = Enum.NormalId.Top
+					texture.Color3 = cfg.color
+					texture.ColorMap = "rbxassetid://127451784449848"
+					texture.StudsPerTileU = 21.4
+					texture.StudsPerTileV = cfg.width
+					texture.OffsetStudsU = texOffsetU % 21.4
+					texture.Parent = part
+					part.Transparency = 1
+				end
+				part.Parent = targetContainer
+			end
+
+			for _, m in laneMarkings do
+				if m.isDotted then
+					local period = m.dashLength + m.dashGap
+					local phaseShift = -m.dashGap * 0.5
+					local a, b = phaseShift, length + phaseShift
+					local emitted = 0
+					for k = math.floor(a / period), math.floor(b / period) do
+						local cA = math.max(a, k * period)
+						local cB = math.min(b, k * period + m.dashLength)
+						if cB - cA > 0.05 then
+							local segL = cB - cA
+							local zMid = -halfZ + ((cA + cB) * 0.5 - phaseShift)
+							emitRoadMark(m.lat, zMid, segL, m, cA - k * period)
+							emitted += 1
+							if emitted >= 500 then
+								break
+							end
+						end
+					end
+				else
+					emitRoadMark(m.lat, 0, length, m, 0)
+				end
+			end
+		end
+
+		parameters:Pause()
+
+		------------------------------------------------------------------------
+		-- 3. BALOK GIRDER BAWAH DEK (UNDER-DECK GIRDERS)
+		------------------------------------------------------------------------
+		local girderDepth = math.clamp(1.2 + width * 0.025, 1.4, 3.2)
+		local girderLen = math.max(length - 1.0, 2)
+		local girderColor = bridgeStructColor:Lerp(Color3.fromRGB(36, 40, 46), 0.28)
+		local beamCount = math.clamp(math.floor(width / 16) + 1, 2, 5)
+		local outerBeamX = math.max(halfWidth - 2.2, 1.5)
+		for b = 0, beamCount - 1 do
+			local frac = if beamCount == 1 then 0.5 else b / (beamCount - 1)
+			local bx = -outerBeamX + frac * (2 * outerBeamX)
+			local web = createPart(
+				"BridgeGirder",
+				girderColor,
+				bridgeStructMat,
+				Vector3.new(1.1, girderDepth, girderLen),
+				CFrame.new(bx, bottom - girderDepth * 0.5, 0)
+			)
+			web.Parent = targetContainer
+			-- Sayap bawah (bottom flange) untuk gaya Girder agar tampak seperti balok I-beam asli
+			if bridgeStyle == "Girder" then
+				local flange = createPart(
+					"BridgeGirderFlange",
+					girderColor,
+					bridgeStructMat,
+					Vector3.new(2.0, 0.34, girderLen),
+					CFrame.new(bx, bottom - girderDepth + 0.17, 0)
+				)
+				flange.Parent = targetContainer
+			end
+		end
+
+		-- Fascia tepi bawah dek + balok diafragma melintang tiap ~16 stud
+		local fasciaH = girderDepth * 0.72
+		for _, sgn in { -1, 1 } do
+			local fascia = createPart(
+				"BridgeFascia",
+				bridgeStructColor,
+				bridgeStructMat,
+				Vector3.new(0.85, fasciaH, girderLen),
+				CFrame.new(sgn * (halfWidth - 0.425), bottom - fasciaH * 0.5, 0)
+			)
+			fascia.Parent = targetContainer
+		end
+
+		local crossCount = math.clamp(math.floor(girderLen / 16), 2, 48)
+		for i = 0, crossCount do
+			local zPos = -girderLen * 0.5 + (i / crossCount) * girderLen
+			local cross = createPart(
+				"BridgeCrossBeam",
+				girderColor,
+				bridgeStructMat,
+				Vector3.new(math.max(width - 1.2, 2), girderDepth * 0.62, 0.85),
+				CFrame.new(0, bottom - girderDepth * 0.52, zPos)
+			)
+			cross.Parent = targetContainer
+		end
+
+		------------------------------------------------------------------------
+		-- 4. PAGAR JEMBATAN (BRIDGE RAILING) + GUARDRAIL / PROPS OPSIONAL
+		------------------------------------------------------------------------
+		if bridgeRailing == "Barrier" then
+			local barrierColor = pillarColor:Lerp(Color3.fromRGB(225, 228, 232), 0.25)
+			local railMetal = Color3.fromRGB(82, 90, 102)
+			local postCount = math.clamp(math.floor(length / 8), 2, 90)
+			for _, sgn in { -1, 1 } do
+				local baseY = sideTopY(sgn)
+				local rx = sgn * (halfWidth - 0.55)
+				-- Dinding parapet beton utama
+				local wall = createPart(
+					"BridgeParapet",
+					barrierColor,
+					pillarMat,
+					Vector3.new(1.1, 2.6, length),
+					CFrame.new(rx, baseY + 1.3, 0)
+				)
+				wall.Parent = targetContainer
+				-- Rel logam di atas dinding parapet
+				local topRail = createPart(
+					"BridgeHandrail",
+					railMetal,
+					Enum.Material.Metal,
+					Vector3.new(0.28, 0.22, length),
+					CFrame.new(rx, baseY + 3.45, 0)
+				)
+				topRail.Parent = targetContainer
+				for k = 0, postCount do
+					local zp = -halfZ + (k / postCount) * length
+					local post = createPart(
+						"BridgeHandrailPost",
+						railMetal,
+						Enum.Material.Metal,
+						Vector3.new(0.22, 0.85, 0.22),
+						CFrame.new(rx, baseY + 2.6 + 0.425, zp)
+					)
+					post.Parent = targetContainer
+				end
+			end
+		elseif bridgeRailing == "Metal" then
+			local railColor = bridgeStructColor:Lerp(Color3.fromRGB(64, 72, 82), 0.3)
+			local postCount = math.clamp(math.floor(length / 8), 2, 90)
+			for _, sgn in { -1, 1 } do
+				local baseY = sideTopY(sgn)
+				local rx = sgn * (halfWidth - 0.35)
+				for _, ry in { 0.55, 1.9, 3.45 } do
+					local bar = createPart(
+						"BridgeMetalRail",
+						railColor,
+						Enum.Material.Metal,
+						Vector3.new(0.24, 0.22, length),
+						CFrame.new(rx, baseY + ry, 0)
+					)
+					bar.Parent = targetContainer
+				end
+				for k = 0, postCount do
+					local zp = -halfZ + (k / postCount) * length
+					local post = createPart(
+						"BridgeMetalPost",
+						railColor,
+						Enum.Material.Metal,
+						Vector3.new(0.3, 3.6, 0.3),
+						CFrame.new(rx, baseY + 1.8, zp)
+					)
+					post.Parent = targetContainer
+				end
+			end
+		end
+
+		-- Guardrail standar Roader (opsional jika user mengaktifkannya)
+		if guardrail ~= "None" then
+			local railColor = Color3.fromRGB(190, 196, 206)
+			local postColor = Color3.fromRGB(110, 118, 128)
+			local grPostCount = math.clamp(math.floor(length / 10), 2, 80)
+			for _, sgn in { -1, 1 } do
+				if guardrail == "Both" or (guardrail == "Left" and sgn < 0) or (guardrail == "Right" and sgn > 0) then
+					local baseY = sideTopY(sgn)
+					local gx = sgn * (halfWidth - (if bridgeRailing ~= "None" then 1.35 else 0.35))
+					local beam = createPart("Guardrail", railColor, Enum.Material.Metal, Vector3.new(0.24, 0.72, length), CFrame.new(gx, baseY + 2.1, 0))
+					beam.Parent = targetContainer
+					for k = 0, grPostCount do
+						local zp = -halfZ + (k / grPostCount) * length
+						local post = createPart("GuardrailPost", postColor, Enum.Material.Metal, Vector3.new(0.26, 2.35, 0.26), CFrame.new(gx, baseY + 1.175, zp))
+						post.Parent = targetContainer
+					end
+				end
+			end
+		end
+
+		-- Roadside Props (StreetLamp / Bollard)
+		if autoProps ~= "None" then
+			local propInset = if bridgeRailing ~= "None" then 1.85 else 1.2
+			local count = math.min(120, math.floor(length / propSpacing))
+			for _, sgn in { -1, 1 } do
+				local baseY = sideTopY(sgn)
+				local px = sgn * math.max(halfWidth - propInset, roadHalfWidth + 0.5)
+				for k = 1, count do
+					local pz = -halfZ + (k - 0.5) * (length / math.max(count, 1))
+					if autoProps == "StreetLamp" then
+						local pole = createPart("StreetLampPole", Color3.fromRGB(72, 78, 88), Enum.Material.Metal, Vector3.new(0.55, 16, 0.55), CFrame.new(px, baseY + 8, pz))
+						pole.Parent = targetContainer
+						local arm = createPart("StreetLampArm", Color3.fromRGB(72, 78, 88), Enum.Material.Metal, Vector3.new(4.2, 0.35, 0.35), CFrame.new(px - sgn * 1.9, baseY + 15.8, pz))
+						arm.Parent = targetContainer
+						local bulb = createPart("StreetLampHead", Color3.fromRGB(255, 240, 200), Enum.Material.Neon, Vector3.new(1.5, 0.25, 0.8), CFrame.new(px - sgn * 3.6, baseY + 15.55, pz))
+						bulb.Parent = targetContainer
+					elseif autoProps == "Bollard" then
+						local body = createPart("Bollard", Color3.fromRGB(64, 70, 80), Enum.Material.Metal, Vector3.new(0.65, 3.0, 0.65), CFrame.new(px, baseY + 1.5, pz))
+						body.Parent = targetContainer
+						local ring = createPart("BollardReflector", Color3.fromRGB(255, 196, 48), Enum.Material.Neon, Vector3.new(0.7, 0.35, 0.7), CFrame.new(px, baseY + 2.45, pz))
+						ring.Parent = targetContainer
+					end
+				end
+			end
+		end
+
+		parameters:Pause()
+
+		------------------------------------------------------------------------
+		-- 5. STRUKTUR ATAS JEMBATAN (4 GAYA: GIRDER / TRUSS / ARCH / CABLESTAYED)
+		------------------------------------------------------------------------
+		local structDeckTop = math.max(hRoadTop, if (hasLeftSide or hasRightSide) then hSideTop else hRoadTop)
+		local structSideX = halfWidth + 0.95
+		local towerZs: { number } = {} -- diisi saat CableStayed agar pilar biasa tidak bentrok dengan pylon
+
+		-- Hitung posisi pilar & tinggi masing-masing lebih dulu (dipakai juga oleh kaki menara CableStayed)
+		local pillarZs = computePillarLocalZs(length, pillarSpacing)
+		local function pillarHeightAtIndex(idx: number): number
+			if customPillarHeights[idx] ~= nil then
+				return customPillarHeights[idx]
+			end
+			return pillarHeight
+		end
+		local function nearestPillarHeight(zQuery: number): number
+			local bestH = pillarHeight
+			local bestD = math.huge
+			for idx, pz in pillarZs do
+				local d = math.abs(pz - zQuery)
+				if d < bestD then
+					bestD = d
+					bestH = pillarHeightAtIndex(idx)
+				end
+			end
+			return bestH
+		end
+
+		if bridgeStyle == "Girder" then
+			-- Coping tepi modern menempel rapi di luar dek + parapet
+			local copingH = roadThickness + 0.55
+			for _, sgn in { -1, 1 } do
+				local coping = createPart(
+					"BridgeCoping",
+					bridgeStructColor,
+					bridgeStructMat,
+					Vector3.new(0.65, copingH, length),
+					CFrame.new(sgn * (halfWidth + 0.325), bottom + copingH * 0.5 - 0.15, 0)
+				)
+				coping.Parent = targetContainer
+			end
+
+		elseif bridgeStyle == "Truss" then
+			local H = math.clamp(bridgeStructH, 10, 120)
+			local bayTarget = math.clamp(H * 0.85, 14, 30)
+			local numBays = math.max(3, math.round(length / bayTarget))
+			local bayLen = length / numBays
+			local yBot = structDeckTop - 0.2
+			local yTop = yBot + H
+			local chordT = 1.15
+			local diagT = 0.82
+
+			for _, sgn in { -1, 1 } do
+				local sx = sgn * structSideX
+				-- Bottom chord penuh sepanjang bentang
+				emitBeam(targetContainer, "TrussBottomChord", Vector3.new(sx, yBot, -halfZ), Vector3.new(sx, yBot, halfZ), chordT, chordT, bridgeStructColor, bridgeStructMat)
+				-- Top chord dari bay 1 sampai bay numBays-1
+				local zTopStart = -halfZ + bayLen
+				local zTopEnd = halfZ - bayLen
+				emitBeam(targetContainer, "TrussTopChord", Vector3.new(sx, yTop, zTopStart), Vector3.new(sx, yTop, zTopEnd), chordT, chordT, bridgeStructColor, bridgeStructMat)
+				-- Portal diagonal ujung depan & belakang
+				emitBeam(targetContainer, "TrussPortal", Vector3.new(sx, yBot, -halfZ), Vector3.new(sx, yTop, zTopStart), chordT, chordT, bridgeStructColor, bridgeStructMat)
+				emitBeam(targetContainer, "TrussPortal", Vector3.new(sx, yBot, halfZ), Vector3.new(sx, yTop, zTopEnd), chordT, chordT, bridgeStructColor, bridgeStructMat)
+
+				-- Tiang vertikal & diagonal antar bay
+				for k = 1, numBays - 1 do
+					local zk = -halfZ + k * bayLen
+					emitBeam(targetContainer, "TrussPost", Vector3.new(sx, yBot, zk), Vector3.new(sx, yTop, zk), diagT, diagT, bridgeStructColor, bridgeStructMat)
+					-- Outrigger bracket pengikat rangka luar ke girder bawah dek
+					local brk = createPart(
+						"TrussBracket",
+						girderColor,
+						bridgeStructMat,
+						Vector3.new(2.2, 0.9, 0.9),
+						CFrame.new(sgn * (halfWidth + 0.1), bottom - 0.45, zk)
+					)
+					brk.Parent = targetContainer
+					if k < numBays - 1 then
+						local zNext = -halfZ + (k + 1) * bayLen
+						if k % 2 == 1 then
+							emitBeam(targetContainer, "TrussDiag", Vector3.new(sx, yBot, zk), Vector3.new(sx, yTop, zNext), diagT, diagT, bridgeStructColor, bridgeStructMat)
+						else
+							emitBeam(targetContainer, "TrussDiag", Vector3.new(sx, yTop, zk), Vector3.new(sx, yBot, zNext), diagT, diagT, bridgeStructColor, bridgeStructMat)
+						end
+					end
+					if k % 8 == 0 then
+						parameters:Pause()
+					end
+				end
+			end
+
+			-- Palang atas (overhead cross-bracing) hanya jika tinggi bersih >= 15 st agar truk tinggi tetap aman lewat
+			if H >= 15 then
+				for k = 1, numBays - 1 do
+					local zk = -halfZ + k * bayLen
+					emitBeam(targetContainer, "TrussOverhead", Vector3.new(-structSideX, yTop, zk), Vector3.new(structSideX, yTop, zk), 0.9, 0.9, bridgeStructColor, bridgeStructMat)
+					if k < numBays - 1 then
+						local zNext = -halfZ + (k + 1) * bayLen
+						emitBeam(targetContainer, "TrussOverheadX", Vector3.new(-structSideX, yTop, zk), Vector3.new(structSideX, yTop, zNext), 0.55, 0.55, bridgeStructColor, bridgeStructMat)
+						emitBeam(targetContainer, "TrussOverheadX", Vector3.new(structSideX, yTop, zk), Vector3.new(-structSideX, yTop, zNext), 0.55, 0.55, bridgeStructColor, bridgeStructMat)
+					end
+				end
+			end
+
+		elseif bridgeStyle == "Arch" then
+			local H = math.clamp(bridgeStructH, 10, 140)
+			local endMargin = math.min(5, length * 0.05)
+			local archSpan = math.max(length - 2 * endMargin, 10)
+			local zA0 = -archSpan * 0.5
+			local archSegs = math.clamp(math.ceil(archSpan / 7), 12, 36)
+			local cableColor = bridgeStructColor:Lerp(Color3.fromRGB(235, 240, 248), 0.25)
+
+			local function archY(u: number): number
+				return structDeckTop + H * 4 * u * (1 - u)
+			end
+
+			local archPtsZ = {}
+			local archPtsY = {}
+			for i = 0, archSegs do
+				local u = i / archSegs
+				archPtsZ[i + 1] = zA0 + u * archSpan
+				archPtsY[i + 1] = archY(u)
+			end
+
+			for _, sgn in { -1, 1 } do
+				local sx = sgn * structSideX
+				-- Tie-beam datar di tepi dek
+				emitBeam(targetContainer, "ArchTieBeam", Vector3.new(sx, structDeckTop, -halfZ), Vector3.new(sx, structDeckTop, halfZ), 1.2, 1.2, bridgeStructColor, bridgeStructMat)
+				for i = 1, archSegs do
+					local p0 = Vector3.new(sx, archPtsY[i], archPtsZ[i])
+					local p1 = Vector3.new(sx, archPtsY[i + 1], archPtsZ[i + 1])
+					emitBeam(targetContainer, "ArchRib", p0, p1, 1.45, 1.85, bridgeStructColor, bridgeStructMat)
+				end
+				-- Hanger rods vertikal dari busur ke dek
+				local hangerStep = math.max(1, math.floor(archSegs / 14))
+				for i = 2, archSegs, hangerStep do
+					local hy = archPtsY[i]
+					local hz = archPtsZ[i]
+					if hy - structDeckTop > 1.8 then
+						emitBeam(targetContainer, "ArchHanger", Vector3.new(sx, structDeckTop, hz), Vector3.new(sx, hy, hz), 0.36, 0.36, cableColor, Enum.Material.Metal, true)
+					end
+				end
+			end
+
+			-- Wind-bracing melintang atas hanya di zona aman (tinggi bersih >= 15 st)
+			local prevHighZ: number? = nil
+			local prevHighY: number? = nil
+			local braceStep = math.max(2, math.floor(archSegs / 10))
+			for i = 2, archSegs, braceStep do
+				local hy = archPtsY[i]
+				local hz = archPtsZ[i]
+				if hy >= structDeckTop + 15 then
+					emitBeam(targetContainer, "ArchCrossBrace", Vector3.new(-structSideX, hy, hz), Vector3.new(structSideX, hy, hz), 0.8, 0.8, bridgeStructColor, bridgeStructMat)
+					if prevHighZ and prevHighY then
+						emitBeam(targetContainer, "ArchWindX", Vector3.new(-structSideX, prevHighY, prevHighZ), Vector3.new(structSideX, hy, hz), 0.45, 0.45, bridgeStructColor, bridgeStructMat)
+						emitBeam(targetContainer, "ArchWindX", Vector3.new(structSideX, prevHighY, prevHighZ), Vector3.new(-structSideX, hy, hz), 0.45, 0.45, bridgeStructColor, bridgeStructMat)
+					end
+					prevHighZ, prevHighY = hz, hy
+				else
+					prevHighZ, prevHighY = nil, nil
+				end
+			end
+
+		elseif bridgeStyle == "CableStayed" then
+			local H = math.clamp(math.max(bridgeStructH, 24), 24, 180)
+			if length < 160 then
+				towerZs = { 0 }
+			else
+				towerZs = { -length * 0.24, length * 0.24 }
+			end
+
+			local pylonX = halfWidth + 1.9
+			local anchorX = halfWidth + 0.55
+			local cableColor = Color3.fromRGB(224, 230, 238)
+
+			for _, tz in towerZs do
+				local tDepth = if pillarStyle == "None" then girderDepth + 2 else nearestPillarHeight(tz)
+				local legW, legD = 3.0, 3.6
+				local lowerLegW, lowerLegD = 3.5, 4.2
+				local lowerH = math.max(tDepth, girderDepth + 1)
+
+				for _, sgn in { -1, 1 } do
+					local tx = sgn * pylonX
+					-- Tiang pylon bawah dek hingga pondasi
+					local lowLeg = createPart(
+						"BridgePylonLower",
+						bridgeStructColor,
+						bridgeStructMat,
+						Vector3.new(lowerLegW, lowerH, lowerLegD),
+						CFrame.new(tx, bottom - lowerH * 0.5, tz)
+					)
+					lowLeg.Parent = targetContainer
+					if pillarStyle ~= "None" then
+						local foot = createPart(
+							"BridgePylonFooting",
+							pillarColor,
+							pillarMat,
+							Vector3.new(lowerLegW + 2.6, 2.2, lowerLegD + 2.6),
+							CFrame.new(tx, bottom - lowerH + 1.1, tz)
+						)
+						foot.Parent = targetContainer
+					end
+					-- Menara pylon atas dek
+					local upLeg = createPart(
+						"BridgePylonUpper",
+						bridgeStructColor,
+						bridgeStructMat,
+						Vector3.new(legW, H + roadThickness, legD),
+						CFrame.new(tx, bottom + (H + roadThickness) * 0.5, tz)
+					)
+					upLeg.Parent = targetContainer
+				end
+
+				-- Balok penopang bawah dek (pier cap pylon)
+				local capUnder = createPart(
+					"BridgePylonUnderBeam",
+					bridgeStructColor,
+					bridgeStructMat,
+					Vector3.new(pylonX * 2 + lowerLegW, 2.2, 3.6),
+					CFrame.new(0, bottom - girderDepth - 1.1, tz)
+				)
+				capUnder.Parent = targetContainer
+
+				-- Portal cross-beam atas clearance kendaraan + balok mahkota puncak
+				local portalY = structDeckTop + math.clamp(H * 0.44, 16, math.max(16, H - 6))
+				local crownY = structDeckTop + H - 2.2
+				local portalBeam = createPart(
+					"BridgePylonPortal",
+					bridgeStructColor,
+					bridgeStructMat,
+					Vector3.new(pylonX * 2 - legW, 2.2, 2.8),
+					CFrame.new(0, portalY, tz)
+				)
+				portalBeam.Parent = targetContainer
+				if crownY - portalY > 4 then
+					local crownBeam = createPart(
+						"BridgePylonCrown",
+						bridgeStructColor,
+						bridgeStructMat,
+						Vector3.new(pylonX * 2 - legW, 2.4, 3.0),
+						CFrame.new(0, crownY, tz)
+					)
+					crownBeam.Parent = targetContainer
+				end
+
+				-- Kipas kabel stay (kiri & kanan, arah -Z & +Z)
+				local halfReach = if #towerZs == 1
+					then math.max(halfZ - 6, 8)
+					else math.max(math.min(length * 0.22, halfZ - math.abs(tz) - 4), 8)
+				local numCables = math.clamp(math.floor(halfReach / 11), 3, 9)
+				for _, sgn in { -1, 1 } do
+					local tx = sgn * pylonX
+					local ax = sgn * anchorX
+					for _, zDir in { -1, 1 } do
+						for c = 1, numCables do
+							local frac = c / numCables
+							local mastY = structDeckTop + H * (0.52 + 0.42 * frac)
+							local deckZ = tz + zDir * (5 + frac * (halfReach - 5))
+							if math.abs(deckZ) <= halfZ - 1.5 then
+								emitBeam(
+									targetContainer,
+									"BridgeStayCable",
+									Vector3.new(tx, mastY, tz),
+									Vector3.new(ax, structDeckTop + 0.4, deckZ),
+									0.3,
+									0.3,
+									cableColor,
+									Enum.Material.Metal,
+									true
+								)
+							end
+						end
+					end
+				end
+				parameters:Pause()
+			end
+		end
+
+		------------------------------------------------------------------------
+		-- 6. PILAR BAWAH (COLUMNS / PIER / NONE)
+		------------------------------------------------------------------------
+		if pillarStyle ~= "None" then
+			local capW = math.max(width - 2.2, 4)
+			for idx, pz in pillarZs do
+				-- Lewati pilar reguler yang terlalu dekat dengan menara CableStayed agar tidak tumpang tindih
+				local nearTower = false
+				for _, tz in towerZs do
+					if math.abs(pz - tz) < 12 then
+						nearTower = true
+						break
+					end
+				end
+				if nearTower then
+					continue
+				end
+
+				local pH = pillarHeightAtIndex(idx)
+				local yTop = bottom - girderDepth
+				local yBot = bottom - pH
+				local avail = yTop - yBot
+
+				if avail <= 1.2 then
+					-- Jarak lantai sangat dekat: buat blok tumpuan/abutment ringkas setinggi pH
+					local padH = math.max(pH - girderDepth * 0.2, 0.8)
+					local pad = createPart(
+						"BridgePillar",
+						pillarColor,
+						pillarMat,
+						Vector3.new(capW, padH, 3.6),
+						CFrame.new(0, bottom - padH * 0.5, pz)
+					)
+					pad.Parent = targetContainer
+					continue
+				end
+
+				local capH = math.min(2.2, avail * 0.25)
+				local footH = math.min(2.0, avail * 0.22)
+				local shaftH = avail - capH - footH
+
+				if pillarStyle == "Pier" then
+					-- T-Pier / Hammerhead beton khas jalan tol layang
+					local cap = createPart(
+						"BridgePierCap",
+						pillarColor,
+						pillarMat,
+						Vector3.new(capW, capH, 3.8),
+						CFrame.new(0, yTop - capH * 0.5, pz)
+					)
+					cap.Parent = targetContainer
+					local shoulderH = math.min(1.6, shaftH * 0.28)
+					local shaftW = math.clamp(width * 0.34, 4.5, 16)
+					if shoulderH > 0.3 then
+						local shoulder = createPart(
+							"BridgePierShoulder",
+							pillarColor,
+							pillarMat,
+							Vector3.new((capW + shaftW) * 0.5, shoulderH, 3.6),
+							CFrame.new(0, yTop - capH - shoulderH * 0.5, pz)
+						)
+						shoulder.Parent = targetContainer
+					end
+					local coreH = math.max(shaftH - shoulderH, 0.5)
+					local shaft = createPart(
+						"BridgePillar",
+						pillarColor,
+						pillarMat,
+						Vector3.new(shaftW, coreH, 3.6),
+						CFrame.new(0, yBot + footH + coreH * 0.5, pz)
+					)
+					shaft.Parent = targetContainer
+					local foot = createPart(
+						"BridgePillarFooting",
+						pillarColor:Lerp(Color3.fromRGB(70, 76, 84), 0.15),
+						pillarMat,
+						Vector3.new(shaftW + 3.2, footH, 6.2),
+						CFrame.new(0, yBot + footH * 0.5, pz)
+					)
+					foot.Parent = targetContainer
+				else
+					-- Columns: Pier cap + 2 atau 3 kolom silinder + tapak pondasi
+					local cap = createPart(
+						"BridgePierCap",
+						pillarColor,
+						pillarMat,
+						Vector3.new(capW, capH, 3.6),
+						CFrame.new(0, yTop - capH * 0.5, pz)
+					)
+					cap.Parent = targetContainer
+
+					local colCount = if width > 56 then 3 else 2
+					local colDiam = math.clamp(width * 0.075, 2.4, 4.4)
+					local outerColX = math.max(capW * 0.5 - colDiam * 0.85, 1.5)
+					for c = 0, colCount - 1 do
+						local frac = if colCount == 1 then 0.5 else c / (colCount - 1)
+						local cx = -outerColX + frac * (2 * outerColX)
+						if shaftH > 0.2 then
+							emitBeam(
+								targetContainer,
+								"BridgePillar",
+								Vector3.new(cx, yBot + footH, pz),
+								Vector3.new(cx, yTop - capH, pz),
+								colDiam,
+								colDiam,
+								pillarColor,
+								pillarMat,
+								true
+							)
+						end
+						local foot = createPart(
+							"BridgePillarFooting",
+							pillarColor:Lerp(Color3.fromRGB(70, 76, 84), 0.15),
+							pillarMat,
+							Vector3.new(colDiam + 2.2, footH, colDiam + 2.2),
+							CFrame.new(cx, yBot + footH * 0.5, pz)
+						)
+						foot.Parent = targetContainer
+					end
+				end
+
+				if idx % 6 == 0 then
+					parameters:Pause()
+				end
+			end
+		end
+	end,
+}
+
+return Generator

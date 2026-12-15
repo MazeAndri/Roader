@@ -26,7 +26,7 @@
 
 local RoadMath = {}
 
-export type SegmentKind = "Straight" | "Curve" | "Intersection"
+export type SegmentKind = "Straight" | "Curve" | "Intersection" | "Bridge"
 -- Roads have a Blue and a Red end; intersections have one id per stub
 export type EndpointId = "Blue" | "Red" | "ZPlus" | "ZMinus" | "XPlus" | "XMinus"
 
@@ -63,6 +63,7 @@ export type MoveSolution = {
 
 -- Shortest allowed segment (along the travel direction for straights)
 RoadMath.MIN_LENGTH = 8
+RoadMath.MIN_BRIDGE_LENGTH = 16
 
 -- How close two endpoint centres must be to be considered joined
 RoadMath.JOINT_TOLERANCE = 1
@@ -71,6 +72,7 @@ local GENERATOR_KINDS: { [string]: SegmentKind } = {
 	StraightRoadGenerator = "Straight",
 	CurveRoadGenerator = "Curve",
 	RoadIntersectionGenerator = "Intersection",
+	BridgeRoadGenerator = "Bridge",
 }
 
 --------------------------------------------------------------------------------
@@ -170,7 +172,14 @@ end
 function RoadMath.localEndpointFrame(kind: SegmentKind, size: Vector3, width: number, flip: boolean, id: EndpointId): CFrame
 	local halfY = size.Y / 2
 	local halfZ = size.Z / 2
-	if kind == "Straight" then
+	if kind == "Bridge" then
+		-- Jembatan selalu lurus dan datar (sway = 0, Y = 0, tidak pernah Flip)
+		if id == "Blue" then
+			return CFrame.lookAlong(Vector3.new(0, 0, -halfZ), -Vector3.zAxis)
+		else
+			return CFrame.lookAlong(Vector3.new(0, 0, halfZ), Vector3.zAxis)
+		end
+	elseif kind == "Straight" then
 		local sway = math.max((size.X - width) / 2, 0)
 		local fs = if flip then -1 else 1
 		if id == "Blue" then
@@ -248,7 +257,7 @@ end
 
 function RoadMath.getEndpointThickness(endpoint: Endpoint): number
 	local base = math.clamp(getNumberAttribute(endpoint.Segment.Model, "RoadThickness", 2), 0.2, 120)
-	if endpoint.Segment.Kind == "Intersection" then
+	if endpoint.Segment.Kind == "Intersection" or endpoint.Segment.Kind == "Bridge" then
 		return base
 	end
 	local perEnd = getNumberAttribute(endpoint.Segment.Model, RoadMath.thicknessAttributeName(endpoint.Id), 0)
@@ -292,7 +301,7 @@ end
 -- handles and hover UX with the face rather than the bounding box.
 function RoadMath.actualEndpointFrame(endpoint: Endpoint): CFrame
 	local frame = endpoint.WorldCFrame
-	if endpoint.Segment.Kind == "Intersection" then
+	if endpoint.Segment.Kind == "Intersection" or endpoint.Segment.Kind == "Bridge" then
 		return frame
 	end
 	local dirName = if endpoint.Id == "Blue" then "AdjustBlueDir" else "AdjustRedDir"
@@ -309,7 +318,7 @@ end
 -- open end so they align with the face rather than the nominal frame.
 function RoadMath.actualOutwardDirection(endpoint: Endpoint): Vector3
 	local nominalOutward = endpoint.WorldCFrame.LookVector
-	if endpoint.Segment.Kind == "Intersection" then
+	if endpoint.Segment.Kind == "Intersection" or endpoint.Segment.Kind == "Bridge" then
 		return nominalOutward
 	end
 	local dirName = if endpoint.Id == "Blue" then "AdjustBlueDir" else "AdjustRedDir"
@@ -363,9 +372,27 @@ function RoadMath.solveMove(segment: SegmentInfo, movedId: EndpointId, newWorldP
 	local rotation = segment.Pivot.Rotation
 
 	-- Delta from the blue endpoint to the red endpoint, in local space
-	local delta = rotation:VectorToObjectSpace(newWorldPosition - fixedWorld)
-	if movedId == "Blue" then
-		delta = -delta
+	local rawDelta = rotation:VectorToObjectSpace(newWorldPosition - fixedWorld)
+	local delta = if movedId == "Blue" then -rawDelta else rawDelta
+
+	if segment.Kind == "Bridge" then
+		-- Jembatan terkunci datar & lurus:
+		-- delta.Z mengubah panjang bentang, sedangkan rawDelta.X & rawDelta.Y menggeser
+		-- seluruh jembatan secara sejajar/vertikal tanpa pernah membuat dek miring atau bengkok.
+		local width = segment.Width
+		local newLen = math.max(delta.Z, RoadMath.MIN_BRIDGE_LENGTH)
+		local newSize = Vector3.new(width, 0, newLen)
+		local shiftX = if math.abs(rawDelta.X) < 1e-4 then 0 else rawDelta.X
+		local shiftY = if math.abs(rawDelta.Y) < 1e-4 then 0 else rawDelta.Y
+		local shiftedFixed = fixedWorld + rotation:VectorToWorldSpace(Vector3.new(shiftX, shiftY, 0))
+		local newLocalFixed = RoadMath.localEndpointFrame("Bridge", newSize, width, false, fixedId)
+		local pivotPosition = shiftedFixed - rotation:VectorToWorldSpace(newLocalFixed.Position)
+		return {
+			Size = newSize,
+			Pivot = rotation + pivotPosition,
+			Flip = false,
+			SwapEnds = false,
+		}
 	end
 
 	local swapEnds = false
@@ -435,7 +462,7 @@ function RoadMath.snapMoveTarget(
 	lateralTolerance: number?,
 	verticalTolerance: number?
 ): Vector3
-	if segment.Kind == "Intersection" then
+	if segment.Kind == "Intersection" or segment.Kind == "Bridge" then
 		return worldPosition
 	end
 	local fixedId: EndpointId = if movedId == "Blue" then "Red" else "Blue"
@@ -551,7 +578,7 @@ end
 -- Nilai Adjust efektif dalam kerangka luar (world/gizmo) di endpoint tersebut:
 -- selalu konsisten dengan arah cincin rotasi dan invarian terhadap Flip / SwapEnds.
 function RoadMath.getEffectiveAdjustValue(endpoint: Endpoint, axis: AdjustAxis): number
-	if endpoint.Segment.Kind == "Intersection" then
+	if endpoint.Segment.Kind == "Intersection" or endpoint.Segment.Kind == "Bridge" then
 		return 0
 	end
 	local sign = RoadMath.adjustDeltaSign(endpoint, endpoint, axis)
@@ -620,6 +647,9 @@ function RoadMath.placementFrame(endpoint: Endpoint): CFrame
 		local outward = endpoint.Segment.Pivot:VectorToWorldSpace(Vector3.new(s, 0, 0))
 		return CFrame.lookAlong(endpoint.WorldCFrame.Position, outward)
 	end
+	if endpoint.Segment.Kind == "Bridge" then
+		return endpoint.WorldCFrame
+	end
 	if endpoint.Segment.Kind ~= "Intersection" then
 		local effectiveDir = RoadMath.normalizeDir(
 			RoadMath.flipFactor(endpoint.Segment, "Dir") * RoadMath.getAdjustValue(endpoint, "Dir")
@@ -638,6 +668,9 @@ end
 -- open end's placement frame, so the joining end takes the residual yaw
 -- between that placement frame and the open end's actual face.
 function RoadMath.matchingAdjust(openEnd: Endpoint, newEndId: EndpointId): { Dir: number, Grade: number, Bank: number }
+	if openEnd.Segment.Kind == "Bridge" then
+		return { Dir = 0, Grade = 0, Bank = 0 }
+	end
 	if openEnd.Segment.Kind == "Intersection" then
 		-- Flat exits: no grade/bank. Dir takes up the yaw between the
 		-- box-aligned placement frame and the actual exit direction (zero
@@ -667,7 +700,7 @@ end
 -- New segment placement
 --------------------------------------------------------------------------------
 
-export type TurnDirection = "Left" | "Straight" | "Right" | "Intersection"
+export type TurnDirection = "Left" | "Straight" | "Right" | "Intersection" | "Bridge"
 
 -- Plan-view angle of a direction vector, matching the clockwise-positive
 -- convention: angle(v) increases when v is rotated by CFrame.Angles(0, a, 0)
@@ -692,12 +725,17 @@ function RoadMath.placeNewSegment(
 	width: number,
 	sizeOverride: Vector3?
 ): (SegmentKind, EndpointId, CFrame, Vector3)
-	local kind: SegmentKind = if turn == "Straight" then "Straight" else "Curve"
+	local kind: SegmentKind = if turn == "Bridge"
+		then "Bridge"
+		elseif turn == "Straight" then "Straight"
+		else "Curve"
 	local joinId: EndpointId = if turn == "Left" then "Red" else "Blue"
 
 	local size = sizeOverride
 	if not size then
-		if kind == "Straight" then
+		if kind == "Bridge" then
+			size = Vector3.new(width, 0, math.max(3 * width, 96))
+		elseif kind == "Straight" then
 			size = Vector3.new(width, 0, math.max(2 * width, RoadMath.MIN_LENGTH))
 		else
 			size = Vector3.new(2 * width, 0, 2 * width)
@@ -706,12 +744,16 @@ function RoadMath.placeNewSegment(
 	assert(size)
 
 	-- Yaw the new model so its joining end's nominal outward direction opposes
-	-- the open end's PLACEMENT frame: the new model stays aligned the same way
-	-- as the segment it extends (box-aligned for an intersection's angled
-	-- exits), and any rotation of the actual face is matched by a Dir on the
-	-- joining end instead (see matchingAdjust), keeping the joint flush.
+	-- the open end's PLACEMENT frame (untuk Bridge, ikuti arah wajah aktual datar
+	-- agar jembatan langsung lurus keluar tanpa membutuhkan AdjustDir).
 	local placement = RoadMath.placementFrame(openEnd)
-	local outward = placement.LookVector
+	local outward = if kind == "Bridge" then RoadMath.actualOutwardDirection(openEnd) else placement.LookVector
+	outward = Vector3.new(outward.X, 0, outward.Z)
+	if outward.Magnitude < 1e-4 then
+		outward = Vector3.zAxis
+	else
+		outward = outward.Unit
+	end
 	local joinLocal = RoadMath.localEndpointFrame(kind, size, width, false, joinId)
 	local targetYaw = yawAngleOf(-outward)
 	local nominalYaw = yawAngleOf(joinLocal.LookVector)
@@ -739,7 +781,12 @@ end
 function RoadMath.solveWidthChange(segment: SegmentInfo, newWidth: number): { Size: Vector3, Pivot: CFrame }
 	local delta = newWidth - segment.Width
 	local size = segment.Size
-	if segment.Kind == "Straight" then
+	if segment.Kind == "Bridge" then
+		return {
+			Size = Vector3.new(newWidth, 0, size.Z),
+			Pivot = segment.Pivot,
+		}
+	elseif segment.Kind == "Straight" then
 		return {
 			Size = Vector3.new(math.max(size.X + delta, newWidth), size.Y, size.Z),
 			Pivot = segment.Pivot,
@@ -750,6 +797,29 @@ function RoadMath.solveWidthChange(segment: SegmentInfo, newWidth: number): { Si
 			Pivot = segment.Pivot * CFrame.new(-delta / 4, 0, delta / 4),
 		}
 	end
+end
+
+-- Hitung posisi Z lokal yang simetris untuk setiap tiang pilar di sepanjang bentang jembatan.
+-- Formula ini identik dengan computePillarLocalZs di BridgeRoadGenerator.lua agar raycast
+-- dunia dari tombol "Snap Pillars to Ground" cocok 1-ke-1 dengan posisi pilar aktual.
+function RoadMath.bridgePillarLocalZs(length: number, spacing: number): { number }
+	local effSpacing = math.clamp(spacing, 16, 200)
+	local endMargin = math.min(12, length * 0.2)
+	local usable = length - 2 * endMargin
+	if usable < 4 then
+		return { 0 }
+	end
+	local count = math.max(1, math.floor(usable / effSpacing) + 1)
+	if count == 1 then
+		return { 0 }
+	end
+	local zs: { number } = {}
+	local spanStart = -usable * 0.5
+	local step = usable / (count - 1)
+	for i = 0, count - 1 do
+		table.insert(zs, spanStart + step * i)
+	end
+	return zs
 end
 
 return RoadMath

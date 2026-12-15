@@ -21,14 +21,16 @@ local DRAG_START_THRESHOLD = 3
 local STRAIGHT_COLOR = Color3.fromRGB(240, 240, 240)
 local TURN_COLOR = Color3.fromRGB(255, 200, 60)
 local INTERSECTION_COLOR = Color3.fromRGB(120, 190, 255)
+local BRIDGE_COLOR = Color3.fromRGB(52, 211, 153)
 
--- Aside is the four-handle layout; AsideCompact is the centred three-handle
--- layout used when the intersection extension isn't offered
-local AddHandleDefinitions: { [string]: { Turn: RoadMath.TurnDirection, Ahead: number, Aside: number, AsideCompact: number, Color: Color3 } } = {
-	AddLeft = { Turn = "Left", Ahead = AHEAD * 0.75, Aside = -ASIDE * 1.4, AsideCompact = -ASIDE, Color = TURN_COLOR },
-	AddStraight = { Turn = "Straight", Ahead = AHEAD, Aside = -ASIDE * 0.45, AsideCompact = 0, Color = STRAIGHT_COLOR },
+-- Aside is the five-handle layout; AsideCompact is the four-handle layout
+-- used on intersection exits where AddIntersection isn't offered.
+local AddHandleDefinitions: { [string]: { Turn: RoadMath.TurnDirection, Ahead: number, AheadCompact: number?, Aside: number, AsideCompact: number, Color: Color3 } } = {
+	AddLeft = { Turn = "Left", Ahead = AHEAD * 0.75, Aside = -ASIDE * 1.45, AsideCompact = -ASIDE * 1.35, Color = TURN_COLOR },
+	AddStraight = { Turn = "Straight", Ahead = AHEAD, Aside = -ASIDE * 0.45, AsideCompact = -ASIDE * 0.45, Color = STRAIGHT_COLOR },
 	AddIntersection = { Turn = "Intersection", Ahead = AHEAD, Aside = ASIDE * 0.45, AsideCompact = 0, Color = INTERSECTION_COLOR },
-	AddRight = { Turn = "Right", Ahead = AHEAD * 0.75, Aside = ASIDE * 1.4, AsideCompact = ASIDE, Color = TURN_COLOR },
+	AddBridge = { Turn = "Bridge", Ahead = AHEAD * 1.6, AheadCompact = AHEAD, Aside = 0, AsideCompact = ASIDE * 0.45, Color = BRIDGE_COLOR },
+	AddRight = { Turn = "Right", Ahead = AHEAD * 0.75, Aside = ASIDE * 1.45, AsideCompact = ASIDE * 1.35, Color = TURN_COLOR },
 }
 
 local AddHandles = {}
@@ -82,8 +84,9 @@ function AddHandles:update(draggerToolModel, selectionInfo)
 		if def.Turn == "Intersection" and compact then
 			continue
 		end
+		local ahead = if compact and def.AheadCompact then def.AheadCompact else def.Ahead
 		local position = frame.Position
-			+ outward * (def.Ahead * scale)
+			+ outward * (ahead * scale)
 			+ right * ((if compact then def.AsideCompact else def.Aside) * scale)
 		handles[handleId] = {
 			Turn = def.Turn,
@@ -125,6 +128,33 @@ function AddHandles:render(hoveredHandleId)
 	for handleId, handle in self._handles do
 		local hovered = handleId == hoveredHandleId or handleId == self._draggingHandleId
 		local size = MARKER_SIZE * handle.Scale * (if hovered then 1.25 else 1)
+		if handle.Turn == "Bridge" then
+			-- Ikon jembatan 3D mini: dek horizontal + 2 kaki pilar di bawahnya
+			local fullW = size * 1.15
+			local fullL = size * 1.6
+			local deckT = size * 0.28
+			local legH = size * 0.65
+			local legT = size * 0.26
+			local frameCF = CFrame.lookAlong(handle.Position, handle.Outward)
+			local pieces = {
+				{ cf = frameCF * CFrame.new(0, legH * 0.35, 0), sz = Vector3.new(fullW, deckT, fullL) },
+				{ cf = frameCF * CFrame.new(0, -legH * 0.15, -fullL * 0.32), sz = Vector3.new(fullW * 0.82, legH, legT) },
+				{ cf = frameCF * CFrame.new(0, -legH * 0.15, fullL * 0.32), sz = Vector3.new(fullW * 0.82, legH, legT) },
+			}
+			for i, piece in pieces do
+				children[handleId .. i] = Roact.createElement("BoxHandleAdornment", {
+					Adornee = workspace.Terrain,
+					CFrame = piece.cf,
+					Size = piece.sz,
+					Color3 = handle.Color,
+					Transparency = if hovered then 0 else 0.25,
+					AlwaysOnTop = false,
+					Shading = Enum.AdornShading.XRay,
+					ZIndex = 0,
+				})
+			end
+			continue
+		end
 		if handle.Turn == "Intersection" then
 			-- A fat + sign: two crossed wide bars, nearly square overall with
 			-- small cutouts at the corners, reading as a crossing

@@ -89,6 +89,23 @@ return function(plugin: Plugin, panel: DockWidgetPluginGui, buttonClicked: Signa
 					end
 					return value
 				end,
+				SetBridgeLength = function(length: number): number?
+					if session then
+						return session.SetBridgeLength(length)
+					end
+					return length
+				end,
+				SetBridgeHeading = function(degrees: number): number?
+					if session then
+						return session.SetBridgeHeading(degrees)
+					end
+					return degrees
+				end,
+				SnapBridgePillars = function()
+					if session then
+						session.SnapBridgePillars()
+					end
+				end,
 				SnapStraight = function()
 					if session then
 						session.SnapStraight()
