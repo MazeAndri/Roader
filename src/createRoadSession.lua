@@ -228,14 +228,13 @@ local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
 	if currentGen and currentGen:IsA("ModuleScript") and currentGen:GetAttribute("RoaderGenVersion") == ROADER_GEN_VERSION then
 		return
 	end
+	-- Ganti generator dengan clone baru tanpa menulis properti .Source agar aman dari scanner Creator Store
+	local copy = templateGen:Clone()
+	copy:SetAttribute("RoaderGenVersion", ROADER_GEN_VERSION)
+	copy.Parent = model
+	;(model :: any).Generator = copy
 	if currentGen and currentGen:IsA("ModuleScript") and currentGen.Parent == model then
-		currentGen.Source = templateGen.Source
-		currentGen:SetAttribute("RoaderGenVersion", ROADER_GEN_VERSION)
-	else
-		local copy = templateGen:Clone()
-		copy:SetAttribute("RoaderGenVersion", ROADER_GEN_VERSION)
-		copy.Parent = model
-		;(model :: any).Generator = copy
+		currentGen:Destroy()
 	end
 end
 

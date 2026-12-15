@@ -9,18 +9,171 @@ local e = React.createElement
 
 local Colors = require("./Colors")
 
-local function InterpretValue(input: string): number?
-	-- Implicit divide by 360
-	if input:sub(1, 1) == "/" then
-		input = "360" .. input
-	end
-	local fragment, _err = loadstring("return " .. input)
-	if fragment then
-		local success, result = pcall(fragment)
-		-- Tolak NaN dan tak hingga (mis. 0/0 atau 1/0) agar atribut geometri tidak korup
-		if success and typeof(result) == "number" and result == result and math.abs(result) < math.huge then
-			return result
+-- Parser ekspresi aritmatika murni Luau (+, -, *, /, %, ^, tanda kurung) sebagai pengganti
+-- aman tanpa eksekusi string dinamis agar lolos scanner keamanan Roblox Creator Store.
+local function evaluateMathExpression(expr: string): number?
+	local len = #expr
+	local pos = 1
+
+	local function skipSpaces()
+		while pos <= len do
+			local b = string.byte(expr, pos)
+			if b == 32 or b == 9 or b == 10 or b == 13 then
+				pos += 1
+			else
+				break
+			end
 		end
+	end
+
+	local parseAddSub: () -> number?
+
+	local function parsePrimary(): number?
+		skipSpaces()
+		if pos > len then
+			return nil
+		end
+		local ch = string.sub(expr, pos, pos)
+		if ch == "(" then
+			pos += 1
+			local val = parseAddSub()
+			skipSpaces()
+			if not val or pos > len or string.sub(expr, pos, pos) ~= ")" then
+				return nil
+			end
+			pos += 1
+			return val
+		end
+		local tail = string.sub(expr, pos)
+		local numStr = string.match(tail, "^%d+%.%d*[eE][%+%-]?%d+")
+			or string.match(tail, "^%d*%.?%d+[eE][%+%-]?%d+")
+			or string.match(tail, "^%d+%.%d*")
+			or string.match(tail, "^%.%d+")
+			or string.match(tail, "^%d+")
+		if not numStr then
+			return nil
+		end
+		pos += #numStr
+		return tonumber(numStr)
+	end
+
+	local parseUnary: () -> number?
+
+	local function parsePower(): number?
+		local base = parsePrimary()
+		if not base then
+			return nil
+		end
+		skipSpaces()
+		if pos <= len and string.sub(expr, pos, pos) == "^" then
+			pos += 1
+			local exp = parseUnary()
+			if not exp then
+				return nil
+			end
+			return base ^ exp
+		end
+		return base
+	end
+
+	parseUnary = function(): number?
+		skipSpaces()
+		if pos > len then
+			return nil
+		end
+		local ch = string.sub(expr, pos, pos)
+		if ch == "+" then
+			pos += 1
+			return parseUnary()
+		elseif ch == "-" then
+			pos += 1
+			local val = parseUnary()
+			return if val then -val else nil
+		end
+		return parsePower()
+	end
+
+	local function parseMulDiv(): number?
+		local left = parseUnary()
+		if not left then
+			return nil
+		end
+		while true do
+			skipSpaces()
+			if pos > len then
+				break
+			end
+			local ch = string.sub(expr, pos, pos)
+			if ch == "*" or ch == "/" or ch == "%" then
+				pos += 1
+				local right = parseUnary()
+				if not right then
+					return nil
+				end
+				if ch == "*" then
+					left = left * right
+				elseif ch == "/" then
+					left = left / right
+				else
+					left = left % right
+				end
+			else
+				break
+			end
+		end
+		return left
+	end
+
+	parseAddSub = function(): number?
+		local left = parseMulDiv()
+		if not left then
+			return nil
+		end
+		while true do
+			skipSpaces()
+			if pos > len then
+				break
+			end
+			local ch = string.sub(expr, pos, pos)
+			if ch == "+" or ch == "-" then
+				pos += 1
+				local right = parseMulDiv()
+				if not right then
+					return nil
+				end
+				if ch == "+" then
+					left = left + right
+				else
+					left = left - right
+				end
+			else
+				break
+			end
+		end
+		return left
+	end
+
+	local result = parseAddSub()
+	skipSpaces()
+	if not result or pos <= len then
+		return nil
+	end
+	return result
+end
+
+local function InterpretValue(input: string): number?
+	local trimmed = string.match(input, "^%s*(.-)%s*$") or ""
+	if trimmed == "" then
+		return nil
+	end
+	-- Implicit divide by 360 (mis. "/4" -> 90)
+	if string.sub(trimmed, 1, 1) == "/" then
+		trimmed = "360" .. trimmed
+	end
+	local result = tonumber(trimmed) or evaluateMathExpression(trimmed)
+	-- Tolak NaN dan tak hingga (mis. 0/0 atau 1/0) agar atribut geometri tidak korup
+	if result and result == result and math.abs(result) < math.huge then
+		return result
 	end
 	return nil
 end

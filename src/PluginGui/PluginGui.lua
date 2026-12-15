@@ -138,7 +138,7 @@ local function SessionTopInfoRow(props: {
 					BackgroundColor3 = Colors.SURFACE_WELL,
 					BorderSizePixel = 0,
 					TextColor3 = Colors.ACCENT_BLUE_HOVER,
-					Text = "v1.0.0",
+					Text = "v1.0.1",
 					Font = Enum.Font.GothamBold,
 					TextSize = 10,
 					LayoutOrder = 2,
