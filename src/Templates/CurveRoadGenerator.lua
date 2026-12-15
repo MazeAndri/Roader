@@ -38,6 +38,10 @@ local defaultAttributes = {
 	AdjustShowSnappingHelper = false,
 	TextureLaneMarkings = false,
 	HaveLaneMarkings = true,
+	MarkingStyle = "Solid",
+	DashLength = 8,
+	DashGap = 10,
+	DashEdgeLines = false,
 	RoadMaterial = Enum.Material.Concrete,
 	CenterlineColor = Color3.fromRGB(244, 205, 47),
 	LaneMarkingColor = Color3.fromRGB(163, 161, 165),
@@ -141,6 +145,11 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local laneMarkingColor = attributes.LaneMarkingColor
 		local textureLaneMarkings = attributes.TextureLaneMarkings
 		local haveLaneMarkings = if attributes.HaveLaneMarkings ~= nil then attributes.HaveLaneMarkings else true
+		local markingStyle = if type(attributes.MarkingStyle) == "string" then attributes.MarkingStyle else "Solid"
+		local isDashedStyle = markingStyle == "Dashed"
+		local dashLength = math.clamp(if type(attributes.DashLength) == "number" then attributes.DashLength else 8, 1, 100)
+		local dashGap = math.clamp(if type(attributes.DashGap) == "number" then attributes.DashGap else 10, 1, 200)
+		local dashEdgeLines = isDashedStyle and (attributes.DashEdgeLines == true)
 		local roadMaterial = attributes.RoadMaterial or ROAD_MATERIAL
 		-- Material variants are per-material: the concrete road variant only
 		-- applies while the material is still concrete
@@ -365,15 +374,14 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			Draw the actual road
 		--]]
 		-- Build a sorted list of every lane marking: its lateral position and color.
-		-- Edge markings are always present; the rest depend on lane count parity.
+		-- Edge markings are always present; the rest depend on lane count parity & MarkingStyle.
 		local laneMarkings = {
-			{ lat = -edgeLine, color = laneMarkingColor },
-			{ lat = edgeLine, color = laneMarkingColor },
+			{ lat = -edgeLine, color = laneMarkingColor, isDotted = dashEdgeLines },
+			{ lat = edgeLine, color = laneMarkingColor, isDotted = dashEdgeLines },
 		}
 
 		if not isCenterLaneDrawn then
-			-- Even lane count: a lane boundary sits on the centreline, so opposing traffic is
-			-- split by the double-yellow center lines; interior boundaries get dotted dividers.
+			-- Even lane count (2, 4, 6, ...): split opposing traffic at center, dotted interior dividers.
 			local half = numLanes / 2
 
 			for i = 1, half - 1 do
@@ -388,34 +396,64 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					isDotted = true,
 				})
 			end
-			table.insert(laneMarkings, { lat = -CENTER_OFFSET, color = centerlineColor })
-			table.insert(laneMarkings, { lat = CENTER_OFFSET, color = centerlineColor })
+			if isDashedStyle then
+				-- Mode Dashed: garis tengah tunggal putus-putus di sumbu tengah jalan
+				table.insert(laneMarkings, {
+					lat = 0,
+					color = centerlineColor,
+					isDotted = true,
+					skipAsphaltBoundary = true,
+				})
+			else
+				table.insert(laneMarkings, { lat = -CENTER_OFFSET, color = centerlineColor })
+				table.insert(laneMarkings, { lat = CENTER_OFFSET, color = centerlineColor })
+			end
 		else
-			-- Odd lane count: a shared center lane straddles lat = 0, bounded by yellow lines
-			local markingsOnEachSide = (numLanes - 1) / 2
-			local halfLaneWidth = laneWidth / 2
+			-- Odd lane count (1, 3, 5, ...)
+			if numLanes == 1 then
+				if isDashedStyle then
+					-- Jalan 1 jalur lebar dengan mode Dashed -> marka tengah putus-putus
+					table.insert(laneMarkings, {
+						lat = 0,
+						color = centerlineColor,
+						isDotted = true,
+						skipAsphaltBoundary = true,
+					})
+				end
+			else
+				local markingsOnEachSide = (numLanes - 1) / 2
+				local halfLaneWidth = laneWidth / 2
 
-			for _, sign in { -1, 1 } do
-				for i = 1, markingsOnEachSide do
-					local lat = (halfLaneWidth + (i - 1) * laneWidth) * sign
-					if i == 1 then
-						table.insert(laneMarkings, {
-							lat = lat - (1 * sign),
-							color = centerlineColor,
-							isDotted = true,
-							dotOffset = 4,
-							skipAsphaltBoundary = true,
-						})
-						table.insert(laneMarkings, {
-							lat = lat,
-							color = centerlineColor,
-						})
-					else
-						table.insert(laneMarkings, {
-							lat = lat,
-							color = laneMarkingColor,
-							isDotted = true,
-						})
+				for _, sign in { -1, 1 } do
+					for i = 1, markingsOnEachSide do
+						local lat = (halfLaneWidth + (i - 1) * laneWidth) * sign
+						if i == 1 then
+							if isDashedStyle then
+								table.insert(laneMarkings, {
+									lat = lat,
+									color = centerlineColor,
+									isDotted = true,
+								})
+							else
+								table.insert(laneMarkings, {
+									lat = lat - (1 * sign),
+									color = centerlineColor,
+									isDotted = true,
+									dotOffset = 4,
+									skipAsphaltBoundary = true,
+								})
+								table.insert(laneMarkings, {
+									lat = lat,
+									color = centerlineColor,
+								})
+							end
+						else
+							table.insert(laneMarkings, {
+								lat = lat,
+								color = laneMarkingColor,
+								isDotted = true,
+							})
+						end
 					end
 				end
 			end
@@ -644,7 +682,35 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		for i = 1, totalNumSegments do
 			local centreA = sliceCFrames[i] * Vector3.new(0, hRoadTop + 0.05, 0)
 			local centreB = sliceCFrames[i + 1] * Vector3.new(0, hRoadTop + 0.05, 0)
-			centerlineArcLength[i + 1] = centerlineArcLength[i] + (centreB - centreA).Magnitude + 0.05
+			centerlineArcLength[i + 1] = centerlineArcLength[i] + (centreB - centreA).Magnitude
+		end
+
+		local dashPeriod = dashLength + dashGap
+		local function emitMarkingPart(pStart: Vector3, pEnd: Vector3, upVec: Vector3, color: Color3, texOffsetU: number)
+			local segLen = (pEnd - pStart).Magnitude
+			if segLen < 0.05 then
+				return
+			end
+			local part = createPart(
+				"RoadMarking",
+				color,
+				SAND,
+				Vector3.new(segLen, MARK_THICKNESS, MARK_WIDTH),
+				CFrame.lookAt((pStart + pEnd) * 0.5, pEnd, upVec) * CFrame.Angles(0, -math.pi / 2, 0)
+			) :: BasePart
+			part.CanCollide = false
+			if textureLaneMarkings then
+				local texture = Instance.new("Texture")
+				texture.Face = Enum.NormalId.Top
+				texture.Color3 = color
+				texture.ColorMap = "rbxassetid://127451784449848"
+				texture.StudsPerTileU = 21.4
+				texture.StudsPerTileV = MARK_WIDTH
+				texture.OffsetStudsU = texOffsetU % 21.4
+				texture.Parent = part
+				part.Transparency = 1
+			end
+			part.Parent = targetContainer
 		end
 
 		-- HaveLaneMarkings = false skips painting entirely (the markings
@@ -653,62 +719,87 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		for _, marking in drawnMarkings do
 			local color = marking.color
 			local lat = marking.lat
-			local isDotted = marking.isDotted
+			local isDotted = marking.isDotted == true
 			local dotOffset = marking.dotOffset or 0
 
-			for i = 1, totalNumSegments do
-				local pa = sliceCFrames[i] * Vector3.new(lat, hRoadTop + 0.05, 0)
-				local pb = sliceCFrames[i + 1] * Vector3.new(lat, hRoadTop + 0.05, 0)
-				if (pb - pa).Magnitude < 1e-4 then
-					continue
-				end
-
-				local markingSegmentLength = (pb - pa).Magnitude + 0.05
-
-				local part = createPart(
-					"RoadMarking",
-					color,
-					SAND,
-					Vector3.new(markingSegmentLength, MARK_THICKNESS, MARK_WIDTH),
-					CFrame.lookAt((pa + pb) / 2, pb, sliceCFrames[i].UpVector) * CFrame.Angles(0, -math.pi / 2, 0)
-				) :: BasePart
-
-				-- Textured markings hide the part and paint a texture on top (dashes for
-				-- dotted lines); untextured ones just show the part's color and material,
-				-- rendering every marking as a solid strip.
-				if textureLaneMarkings then
-					local texture = Instance.new("Texture")
-					texture.Face = Enum.NormalId.Top
-					texture.Color3 = color
-
-					if isDotted then
-						local centrelineSegmentLength = centerlineArcLength[i + 1] - centerlineArcLength[i]
-
-						-- Stretch or compress the tile period proportionally to how much longer/shorter
-						-- this marking segment is vs the centreline segment. This guarantees the UV
-						-- at the end of this part equals the UV at the start of the next one.
-						local ratio = markingSegmentLength / centrelineSegmentLength
-						local studsPerTileU = DOTTED_MARK_TILE_LENGTH * ratio
-
-						-- Advance phase using centreline arc length so all lanes stay in sync.
-						-- The 0.3125 shift places the road start at the midpoint of the first gap.
-						local gapPhaseOffset = 0.3125 * DOTTED_MARK_TILE_LENGTH
-						local offsetStudsU = ratio * (centerlineArcLength[i] + gapPhaseOffset)
-
-						texture.ColorMap = "rbxassetid://129215561553463"
-						texture.StudsPerTileU = studsPerTileU
-						texture.StudsPerTileV = MARK_WIDTH
-						texture.OffsetStudsU = offsetStudsU + dotOffset
-					else
-						texture.ColorMap = "rbxassetid://127451784449848"
-						texture.StudsPerTileU = 21.4
-						texture.StudsPerTileV = MARK_WIDTH
+			if isDotted then
+				-- Pecah setiap slice menjadi potongan marka putus-putus sesuai DashLength & DashGap
+				-- berbasis panjang busur sumbu tengah agar sinkron di tikungan.
+				local phaseShift = dotOffset - dashGap * 0.5
+				local emitted = 0
+				for i = 1, totalNumSegments do
+					parameters:Pause()
+					local pa = sliceCFrames[i] * Vector3.new(lat, hRoadTop + 0.05, 0)
+					local pb = sliceCFrames[i + 1] * Vector3.new(lat, hRoadTop + 0.05, 0)
+					local segDist = (pb - pa).Magnitude
+					local s0 = centerlineArcLength[i]
+					local s1 = centerlineArcLength[i + 1]
+					local ds = s1 - s0
+					if segDist < 1e-4 or ds < 1e-4 then
+						continue
 					end
-					texture.Parent = part
 
-					part.Transparency = 1
+					local a = s0 + phaseShift
+					local b = s1 + phaseShift
+					local kStart = math.floor(a / dashPeriod)
+					local kEnd = math.floor(b / dashPeriod)
+					for k = kStart, kEnd do
+						local dashStart = k * dashPeriod
+						local dashEnd = dashStart + dashLength
+						local clipA = math.max(a, dashStart)
+						local clipB = math.min(b, dashEnd)
+						if clipB - clipA > 0.05 then
+							local u0 = (clipA - a) / ds
+							local u1 = (clipB - a) / ds
+							local dA = pa:Lerp(pb, u0)
+							local dB = pa:Lerp(pb, u1)
+							local dVec = dB - dA
+							local dLen = dVec.Magnitude
+							if dLen > 0.05 then
+								local dirUnit = dVec / dLen
+								local padStart = if clipA == a and a > dashStart + 1e-4 then 0.03 else 0
+								local padEnd = if clipB == b and b < dashEnd - 1e-4 then 0.03 else 0
+								local upRaw = sliceCFrames[i].UpVector:Lerp(sliceCFrames[i + 1].UpVector, (u0 + u1) * 0.5)
+								local upVec = if upRaw.Magnitude > 1e-4 then upRaw.Unit else sliceCFrames[i].UpVector
+								emitMarkingPart(
+									dA - dirUnit * padStart,
+									dB + dirUnit * padEnd,
+									upVec,
+									color,
+									clipA - dashStart
+								)
+								emitted += 1
+								if emitted >= 500 then
+									break
+								end
+								if emitted % 25 == 0 then
+									parameters:Pause()
+								end
+							end
+						end
+					end
+					if emitted >= 500 then
+						break
+					end
 				end
-				part.Parent = targetContainer
+			else
+				for i = 1, totalNumSegments do
+					parameters:Pause()
+					local pa = sliceCFrames[i] * Vector3.new(lat, hRoadTop + 0.05, 0)
+					local pb = sliceCFrames[i + 1] * Vector3.new(lat, hRoadTop + 0.05, 0)
+					local segDist = (pb - pa).Magnitude
+					if segDist < 1e-4 then
+						continue
+					end
+					local dirUnit = (pb - pa) / segDist
+					emitMarkingPart(
+						pa - dirUnit * 0.025,
+						pb + dirUnit * 0.025,
+						sliceCFrames[i].UpVector,
+						color,
+						centerlineArcLength[i]
+					)
+				end
 			end
 		end
 

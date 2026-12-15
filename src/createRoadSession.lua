@@ -62,6 +62,10 @@ export type SelectionState = {
 	Blend: boolean,
 	HaveLaneMarkings: boolean,
 	TextureLaneMarkings: boolean,
+	MarkingStyle: string,
+	DashLength: number,
+	DashGap: number,
+	DashEdgeLines: boolean,
 	MaxAngle: number,
 	LaneCount: number,
 	LaneWidth: number,
@@ -147,9 +151,9 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so RoadHelper works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "2.0"
+local ROADER_GEN_VERSION = "2.1"
 
--- Memastikan ProceduralModel memakai generator Roader v2.0 (mendukung RoadThickness -Y, SidewalkHeight, Guardrail, AutoProps).
+-- Memastikan ProceduralModel memakai generator Roader v2.1 (mendukung RoadThickness -Y, SidewalkHeight, Guardrail, AutoProps, dan marka putus-putus DashLength/DashGap).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
 	local templateName = GENERATOR_MODULE_NAMES[kind]
 	local templateGen = Templates:FindFirstChild(templateName)
@@ -1721,6 +1725,10 @@ local function createRoadSession(plugin: Plugin)
 			Blend = selected.Segment.Model:GetAttribute("Blend") == true,
 			HaveLaneMarkings = selected.Segment.Model:GetAttribute("HaveLaneMarkings") ~= false,
 			TextureLaneMarkings = selected.Segment.Model:GetAttribute("TextureLaneMarkings") == true,
+			MarkingStyle = (selected.Segment.Model:GetAttribute("MarkingStyle") :: string?) or "Solid",
+			DashLength = (selected.Segment.Model:GetAttribute("DashLength") :: number?) or 8,
+			DashGap = (selected.Segment.Model:GetAttribute("DashGap") :: number?) or 10,
+			DashEdgeLines = selected.Segment.Model:GetAttribute("DashEdgeLines") == true,
 			MaxAngle = (selected.Segment.Model:GetAttribute("MaxAngle") :: number?) or 10,
 			-- For intersections, the lane layout of the selected end's road
 			LaneCount = (selected.Segment.Model:GetAttribute("LaneCount" .. laneAxisSuffix) :: number?) or 1,
@@ -1748,12 +1756,16 @@ local function createRoadSession(plugin: Plugin)
 		end
 		local model = selected.Segment.Model
 		beginRecording("Edit Road")
+		ensureRoaderGenerator(model, selected.Segment.Kind)
 		if mode == "None" then
 			model:SetAttribute("HaveLaneMarkings", false)
 		else
 			model:SetAttribute("HaveLaneMarkings", true)
 			model:SetAttribute("TextureLaneMarkings", mode == "Textured")
 		end
+		pcall(function()
+			(model :: any):ForceGeneration()
+		end)
 		finishRecording()
 		changeSignal:Fire()
 	end

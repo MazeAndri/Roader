@@ -169,10 +169,12 @@ local function ParametersPanel(props: {
 end
 
 local LANE_MARKING_MODES = { "None", "Parts", "Textured" }
+local MARKING_STYLES = { "Solid", "Dashed" }
 
 local function LaneMarkingsPanel(props: {
 	SelectionState: createRoadSession.SelectionState,
 	SetLaneMarkings: (mode: string) -> (),
+	SetSegmentAttribute: (name: string, value: any) -> (),
 	LayoutOrder: number?,
 })
 	local state = props.SelectionState
@@ -183,6 +185,10 @@ local function LaneMarkingsPanel(props: {
 		then "None"
 		elseif state.TextureLaneMarkings then "Textured"
 		else "Parts"
+	local markingStyle = (state :: any).MarkingStyle or "Solid"
+	local isDashed = markingStyle == "Dashed"
+	local showDashControls = current ~= "None" and (isDashed or state.LaneCount >= 3)
+
 	local chips: { [string]: any } = {
 		ListLayout = e("UIListLayout", {
 			FillDirection = Enum.FillDirection.Horizontal,
@@ -203,16 +209,40 @@ local function LaneMarkingsPanel(props: {
 			end,
 		})
 	end
+
+	local styleChips: { [string]: any } = {
+		ListLayout = e("UIListLayout", {
+			FillDirection = Enum.FillDirection.Horizontal,
+			HorizontalAlignment = Enum.HorizontalAlignment.Left,
+			SortOrder = Enum.SortOrder.LayoutOrder,
+		}),
+		Corner = e("UICorner", {
+			CornerRadius = UDim.new(0, 4),
+		}),
+	}
+	for index, style in MARKING_STYLES do
+		styleChips[style] = e(ChipForToggle, {
+			Text = style,
+			IsCurrent = markingStyle == style,
+			LayoutOrder = index,
+			OnClick = function()
+				props.SetSegmentAttribute("MarkingStyle", style)
+			end,
+		})
+	end
+
 	return e(SubPanel, {
-		Title = "Lane Markings",
+		Title = "Road Markings",
+		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
 		Chips = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "\u{2022} <b>None</b> hides the lane markings, leaving clear pavement to paint custom markings on."
-					.. "\n\u{2022} <b>Parts</b> draws them as solid colored strips."
-					.. "\n\u{2022} <b>Textured</b> paints them with textures, including properly dashed divider lines, at a small perf cost.",
+				HelpRichText = "\u{2022} <b>None</b> hides all road markings."
+					.. "\n\u{2022} <b>Parts</b> draws clean colored paint strips."
+					.. "\n\u{2022} <b>Textured</b> applies weathered road paint texture on top of every solid or dashed marking.",
 			}),
+			LayoutOrder = 1,
 			Subject = e("Frame", {
 				Size = UDim2.new(1, 0, 0, 0),
 				BorderSizePixel = 0,
@@ -220,6 +250,70 @@ local function LaneMarkingsPanel(props: {
 				AutomaticSize = Enum.AutomaticSize.Y,
 			}, chips),
 		}),
+		StyleRow = if current ~= "None"
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "\u{2022} <b>Solid</b>: standard continuous center/edge markings."
+						.. "\n\u{2022} <b>Dashed</b>: dashed center & lane divider markings (works on 1-lane, 2-lane, and multi-lane roads).",
+				}),
+				LayoutOrder = 2,
+				Subject = e("Frame", {
+					Size = UDim2.new(1, 0, 0, 0),
+					BorderSizePixel = 0,
+					BackgroundColor3 = Colors.ACTION_BLUE,
+					AutomaticSize = Enum.AutomaticSize.Y,
+				}, styleChips),
+			})
+			else nil,
+		DashLengthInput = if showDashControls
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Length of each painted dash segment in studs (panjang tiap garis putus).",
+				}),
+				LayoutOrder = 3,
+				Subject = e(NumberInput, {
+					Label = "Dash Length",
+					Value = (state :: any).DashLength,
+					ValueEntered = function(value: number): number?
+						local len = math.clamp(value, 1, 100)
+						props.SetSegmentAttribute("DashLength", len)
+						return len
+					end,
+				}),
+			})
+			else nil,
+		DashGapInput = if showDashControls
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Empty distance between consecutive dashes in studs (jarak antar marka putus-putus).",
+				}),
+				LayoutOrder = 4,
+				Subject = e(NumberInput, {
+					Label = "Dash Gap",
+					Value = (state :: any).DashGap,
+					ValueEntered = function(value: number): number?
+						local gap = math.clamp(value, 1, 200)
+						props.SetSegmentAttribute("DashGap", gap)
+						return gap
+					end,
+				}),
+			})
+			else nil,
+		DashEdgesToggle = if current ~= "None" and isDashed
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "When checked, outer left/right edge lines also become dashed instead of solid.",
+				}),
+				LayoutOrder = 5,
+				Subject = e(Checkbox, {
+					Label = "Dash Edge Lines",
+					Checked = (state :: any).DashEdgeLines == true,
+					Changed = function(checked: boolean)
+						props.SetSegmentAttribute("DashEdgeLines", checked)
+					end,
+				}),
+			})
+			else nil,
 	})
 end
 
@@ -268,11 +362,11 @@ local function SizingPanel(props: {
 	}, {
 		LaneCountInput = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Number of lanes. An odd count adds a shared center turn lane. The bounds adjust so both endpoints stay in place.",
+				HelpRichText = "Number of traffic lanes on this road (1 = single-lane road, 2 = 2-lane two-way road, 4 = 4-lane highway). Endpoints stay in place.",
 			}),
 			LayoutOrder = 1,
 			Subject = e(NumberInput, {
-				Label = "Lanes",
+				Label = "Traffic Lanes",
 				Value = state.LaneCount,
 				ValueEntered = function(value: number): number?
 					local count = math.max(math.round(value), 1)
@@ -283,11 +377,11 @@ local function SizingPanel(props: {
 		}),
 		LaneWidthInput = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Width of each lane in studs. The bounds adjust so both endpoints stay in place.",
+				HelpRichText = "Width of each traffic lane in studs (lebar tiap 1 jalur). Endpoints stay in place.",
 			}),
 			LayoutOrder = 2,
 			Subject = e(NumberInput, {
-				Label = "Lane Width",
+				Label = "Width / Lane",
 				Value = state.LaneWidth,
 				ValueEntered = function(value: number): number?
 					if value <= 0 then
@@ -836,6 +930,7 @@ local function RoadHelperGui(props: {
 		LaneMarkingsPanel = e(LaneMarkingsPanel, {
 			SelectionState = props.SelectionState,
 			SetLaneMarkings = props.SetLaneMarkings,
+			SetSegmentAttribute = props.SetSegmentAttribute,
 			LayoutOrder = nextOrder(),
 		}),
 		SizingPanel = e(SizingPanel, {

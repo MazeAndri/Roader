@@ -31,6 +31,10 @@ local defaultAttributes = {
 	BlendAngle = 30,
 	HaveLaneMarkings = true,
 	TextureLaneMarkings = false,
+	MarkingStyle = "Solid",
+	DashLength = 8,
+	DashGap = 10,
+	DashEdgeLines = false,
 	AdjustShowSnappingHelper = false,
 	RoadMaterial = Enum.Material.Concrete,
 	CenterlineColor = Color3.fromRGB(244, 205, 47),
@@ -128,6 +132,11 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local laneMarkingColor = attributes.LaneMarkingColor
 		local haveLaneMarkings = if attributes.HaveLaneMarkings ~= nil then attributes.HaveLaneMarkings else true
 		local textureLaneMarkings = attributes.TextureLaneMarkings
+		local markingStyle = if type(attributes.MarkingStyle) == "string" then attributes.MarkingStyle else "Solid"
+		local isDashedStyle = markingStyle == "Dashed"
+		local dashLength = math.clamp(if type(attributes.DashLength) == "number" then attributes.DashLength else 8, 1, 100)
+		local dashGap = math.clamp(if type(attributes.DashGap) == "number" then attributes.DashGap else 10, 1, 200)
+		local dashEdgeLines = isDashedStyle and (attributes.DashEdgeLines == true)
 		-- ThroughRoad = false drops the -X stub, turning the crossing into a T
 		-- junction: the straight Z road becomes the continuous crossbar, and
 		-- the ANGLED X road is the side road approaching from the +X side only
@@ -430,6 +439,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					Vector3.new(len, MARK_THICKNESS, width),
 					CFrame.lookAt((pa + pb) / 2, pb) * CFrame.Angles(0, -math.pi / 2, 0)
 				)
+				part.CanCollide = false
 				if textureLaneMarkings then
 					local texture = Instance.new("Texture")
 					texture.Face = Enum.NormalId.Top
@@ -448,31 +458,61 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				part.Parent = targetContainer
 			end
 
-			-- The lane marking lats/colors for one road (drawn solid; lane
-			-- lines are conventionally solid approaching an intersection)
+			local function markingStripDashed(a: Vector3, b: Vector3, color, width)
+				local total = (b - a).Magnitude
+				if total < 0.5 then
+					return
+				end
+				local dir = (b - a) / total
+				local period = dashLength + dashGap
+				local pos = dashGap * 0.5
+				local count = 0
+				while pos < total and count < 200 do
+					local segEnd = math.min(pos + dashLength, total)
+					if segEnd - pos >= 0.5 then
+						markingStrip(a + dir * pos, a + dir * segEnd, color, width)
+					end
+					pos += period
+					count += 1
+				end
+			end
+
+			-- The lane marking lats/colors for one road
 			local function buildMarkings(laneWidth, numLanes, w)
 				local edgeLine = w / 2 - sw - EDGE_INSET
 				local markings = {
-					{ lat = -edgeLine, color = laneMarkingColor, isEdge = true },
-					{ lat = edgeLine, color = laneMarkingColor, isEdge = true },
+					{ lat = -edgeLine, color = laneMarkingColor, isEdge = true, isDotted = dashEdgeLines },
+					{ lat = edgeLine, color = laneMarkingColor, isEdge = true, isDotted = dashEdgeLines },
 				}
 				if numLanes % 2 == 0 then
 					for i = 1, numLanes / 2 - 1 do
-						table.insert(markings, { lat = -i * laneWidth, color = laneMarkingColor })
-						table.insert(markings, { lat = i * laneWidth, color = laneMarkingColor })
+						table.insert(markings, { lat = -i * laneWidth, color = laneMarkingColor, isDotted = isDashedStyle })
+						table.insert(markings, { lat = i * laneWidth, color = laneMarkingColor, isDotted = isDashedStyle })
 					end
-					table.insert(markings, { lat = -CENTER_OFFSET, color = centerlineColor })
-					table.insert(markings, { lat = CENTER_OFFSET, color = centerlineColor })
+					if isDashedStyle then
+						table.insert(markings, { lat = 0, color = centerlineColor, isDotted = true })
+					else
+						table.insert(markings, { lat = -CENTER_OFFSET, color = centerlineColor })
+						table.insert(markings, { lat = CENTER_OFFSET, color = centerlineColor })
+					end
+				elseif numLanes == 1 then
+					if isDashedStyle then
+						table.insert(markings, { lat = 0, color = centerlineColor, isDotted = true })
+					end
 				else
 					local halfLaneWidth = laneWidth / 2
 					for _, sign in { -1, 1 } do
 						for i = 1, (numLanes - 1) / 2 do
 							local lat = (halfLaneWidth + (i - 1) * laneWidth) * sign
 							if i == 1 then
-								table.insert(markings, { lat = lat - sign, color = centerlineColor })
-								table.insert(markings, { lat = lat, color = centerlineColor })
+								if isDashedStyle then
+									table.insert(markings, { lat = lat, color = centerlineColor, isDotted = true })
+								else
+									table.insert(markings, { lat = lat - sign, color = centerlineColor })
+									table.insert(markings, { lat = lat, color = centerlineColor })
+								end
 							else
-								table.insert(markings, { lat = lat, color = laneMarkingColor })
+								table.insert(markings, { lat = lat, color = laneMarkingColor, isDotted = isDashedStyle })
 							end
 						end
 					end
@@ -530,10 +570,18 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						if marking.isEdge then
 							local tEdge = edgeCutFn(s, math.sign(marking.lat)) or tMarks
 							if tFace > tEdge then
-								markingStrip(base + dir * tEdge, base + dir * tFace, marking.color, MARK_WIDTH)
+								if marking.isDotted then
+									markingStripDashed(base + dir * tEdge, base + dir * tFace, marking.color, MARK_WIDTH)
+								else
+									markingStrip(base + dir * tEdge, base + dir * tFace, marking.color, MARK_WIDTH)
+								end
 							end
 						elseif tFace > tMarks then
-							markingStrip(base + dir * tMarks, base + dir * tFace, marking.color, MARK_WIDTH)
+							if marking.isDotted then
+								markingStripDashed(base + dir * tMarks, base + dir * tFace, marking.color, MARK_WIDTH)
+							else
+								markingStrip(base + dir * tMarks, base + dir * tFace, marking.color, MARK_WIDTH)
+							end
 						end
 					end
 					-- Stop bar square across the approach (right-hand) lanes

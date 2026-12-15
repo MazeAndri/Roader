@@ -327,9 +327,43 @@ local function ScrollableSessionView(props: {
 	local state = props.State
 	local dragFunction = createBeginDragFunction(state.Settings, state.UpdatedSettings)
 	local currentDisplaySize, setCurrentDisplaySize = React.useState(300)
+	local viewportHeight, setViewportHeight = React.useState(getViewSize().Y)
+
+	React.useEffect(function()
+		local camCn: RBXScriptConnection? = nil
+		local function bindCamera()
+			if camCn then
+				camCn:Disconnect()
+				camCn = nil
+			end
+			local cam = workspace.CurrentCamera
+			if cam then
+				setViewportHeight(cam.ViewportSize.Y)
+				camCn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+					setViewportHeight(cam.ViewportSize.Y)
+				end)
+			end
+		end
+		bindCamera()
+		local wsCn = workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindCamera)
+		return function()
+			wsCn:Disconnect()
+			if camCn then
+				camCn:Disconnect()
+			end
+		end
+	end, {})
+
 	local HEADER_SIZE_EXTRA = 28
+	-- Batasi tinggi floating panel agar tidak pernah terpotong di bagian bawah viewport laptop (768p+)
+	local topMargin = math.max(24, math.abs(state.Settings.WindowPosition.Y) + 18)
+	local maxAllowedHeight = math.max(220, viewportHeight - topMargin)
+	local desiredHeight = math.max(180, currentDisplaySize + state.Settings.WindowHeightDelta)
+	local finalHeight = math.min(desiredHeight, maxAllowedHeight)
+	local needsScroll = currentDisplaySize > finalHeight + 2
+
 	return e("ImageButton", {
-		Size = UDim2.new(1, 0, 0, currentDisplaySize + state.Settings.WindowHeightDelta),
+		Size = UDim2.new(1, 0, 0, finalHeight),
 		BackgroundTransparency = 0,
 		BackgroundColor3 = Colors.BLACK,
 		AutoButtonColor = false,
@@ -356,7 +390,10 @@ local function ScrollableSessionView(props: {
 				BorderSizePixel = 0,
 				BackgroundTransparency = 1,
 				AutomaticCanvasSize = Enum.AutomaticSize.Y,
-				ScrollBarThickness = 0,
+				ScrollingDirection = Enum.ScrollingDirection.Y,
+				ScrollBarThickness = if needsScroll then 5 else 0,
+				ScrollBarImageColor3 = Color3.fromRGB(160, 175, 200),
+				ScrollBarImageTransparency = 0.25,
 				LayoutOrder = 2,
 			}, {
 				Flex = e("UIFlexItem", {
