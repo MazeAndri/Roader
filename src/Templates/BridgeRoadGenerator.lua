@@ -1,6 +1,6 @@
 --!optimize 2
 --!native
--- Generator prosedural BridgeRoad untuk Roader v2.8.0:
+-- Generator prosedural BridgeRoad untuk Roader v1.0.0:
 -- Dek jalan 100% datar & lurus (tidak pernah miring), dasar jalan menempel di Node (Y = 0),
 -- mendukung penuh 3 zona marka, trotoar + kanstin + nat, pagar jembatan, 4 gaya struktur atas
 -- (Girder / Truss / Arch / CableStayed), serta pilar bawah (Columns / Pier / None) dengan

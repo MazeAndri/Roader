@@ -1,5 +1,5 @@
 """
-build_plugin.py — Rojo-compatible .rbxmx packager untuk plugin Roader v2.0
+build_plugin.py — Rojo-compatible .rbxmx packager untuk plugin Roader v1.0.0
 Mengonversi struktur proyek Rojo (`default.project.json`, `Packages/_Index/*/default.project.json`,
 `init.lua/luau`, `*.server.lua`, `*.lua/luau`, dan `*.model.json`) menjadi file Roblox Studio
 Plugin `.rbxmx` yang 100% valid, lalu menyalinnya otomatis ke folder Plugins lokal Roblox Studio!
