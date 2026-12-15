@@ -32,7 +32,10 @@ local defaultAttributes = {
 	BridgeStructureColor = Color3.fromRGB(200, 205, 212),
 	BridgeStructureMaterial = Enum.Material.Metal,
 	BridgeRailing = "Barrier",
-	BridgePillarStyle = "Columns",
+	BridgePillarStyle = "Pier",
+	BridgePillarShape = "Round",
+	BridgePillarCount = 2,
+	BridgePillarWidth = 4.5,
 	BridgePillarSpacing = 48,
 	BridgePillarHeight = 30,
 	BridgePillarHeights = "",
@@ -234,7 +237,12 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local bridgeStructColor = resolveColor(attributes.BridgeStructureColor, Color3.fromRGB(200, 205, 212))
 		local bridgeStructMat = resolveMaterial(attributes.BridgeStructureMaterial, Enum.Material.Metal)
 		local bridgeRailing = if type(attributes.BridgeRailing) == "string" then attributes.BridgeRailing else "Barrier"
-		local pillarStyle = if type(attributes.BridgePillarStyle) == "string" then attributes.BridgePillarStyle else "Columns"
+		local rawPillarStyle = if type(attributes.BridgePillarStyle) == "string" then attributes.BridgePillarStyle else "Pier"
+		-- Kompatibilitas v2.8.0: "Columns" otomatis dipetakan ke gaya "Pier" baru yang mendukung 1..6 tiang bulat/kotak
+		local pillarStyle = if rawPillarStyle == "Columns" then "Pier" else rawPillarStyle
+		local pillarShape = if type(attributes.BridgePillarShape) == "string" then attributes.BridgePillarShape else "Round"
+		local pillarCount = math.clamp(if type(attributes.BridgePillarCount) == "number" then math.round(attributes.BridgePillarCount) else 2, 1, 6)
+		local pillarWidth = math.clamp(if type(attributes.BridgePillarWidth) == "number" then attributes.BridgePillarWidth else 4.5, 1.5, 30)
 		local pillarSpacing = math.clamp(if type(attributes.BridgePillarSpacing) == "number" then attributes.BridgePillarSpacing else 48, 16, 200)
 		local pillarHeight = math.clamp(if type(attributes.BridgePillarHeight) == "number" then attributes.BridgePillarHeight else 30, 2, 300)
 		local customPillarHeights = parsePillarHeights(attributes.BridgePillarHeights)
@@ -269,20 +277,6 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			CFrame.new(0, bottom + roadThickness * 0.5, 0)
 		)
 		asphalt.Parent = targetContainer
-
-		-- Strip sambungan ekspansi (expansion joint) tipis di kedua ujung dek jembatan
-		local expColor = roadColor:Lerp(Color3.fromRGB(24, 26, 30), 0.65)
-		for _, zSign in { -1, 1 } do
-			local ej = createPart(
-				"BridgeExpansionJoint",
-				expColor,
-				Enum.Material.Metal,
-				Vector3.new(roadHalfWidth * 2, 0.02, 0.24),
-				CFrame.new(0, hRoadTop + 0.01, zSign * (halfZ - 0.14))
-			)
-			ej.CanCollide = false
-			ej.Parent = targetContainer
-		end
 
 		local curbStyle = if type(attributes.CurbStyle) == "string" then attributes.CurbStyle else "Off"
 		local curbColor1 = resolveColor(attributes.CurbColor1, Color3.fromRGB(236, 236, 236))
@@ -495,8 +489,6 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			local centerCfg = readZone("CenterMark", defCenterStyle, legacyCenterCol, defCenterLines, legacyDashLen, legacyDashGap)
 			local sideCfg = readZone("SideMark", "Dashed", legacyLaneCol, 1, legacyDashLen, legacyDashGap)
 			local edgeCfg = readZone("EdgeMark", defEdgeStyle, legacyLaneCol, 1, legacyDashLen, legacyDashGap)
-			local edgeInset = math.clamp(if type(attributes.EdgeMarkOffset) == "number" then attributes.EdgeMarkOffset else EDGE_INSET, 0.4, math.max(roadHalfWidth - 0.5, 0.4))
-			local edgeLine = roadHalfWidth - edgeInset
 
 			local laneMarkings = {}
 			local function addBundle(baseLat: number, cfg)
@@ -508,7 +500,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				for k = 1, n do
 					local off = (k - (n + 1) * 0.5) * pitch
 					local lat = baseLat + off
-					if math.abs(lat) < roadHalfWidth - 0.1 then
+					if math.abs(lat) < roadHalfWidth - 0.05 then
 						table.insert(laneMarkings, {
 							lat = lat,
 							color = cfg.color,
@@ -522,27 +514,40 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				end
 			end
 
+			-- 1. Edge Marker: formula identik dengan StraightRoadGenerator agar 0.000 stud meleset di sambungan!
+			do
+				local edgeN = edgeCfg.lines
+				local edgeW = edgeCfg.width
+				local edgePitch = edgeW + math.max(edgeW * 0.75, 0.35)
+				local edgeBundleHalf = ((edgeN - 1) * edgePitch + edgeW) * 0.5
+				local rawEdgeOffset = if type(attributes.EdgeMarkOffset) == "number" then attributes.EdgeMarkOffset else 2.2
+				local edgeOffset = math.clamp(rawEdgeOffset, 0, math.max(0, roadHalfWidth - edgeBundleHalf - 0.1))
+				local edgeBaseLat = math.max(0.1, roadHalfWidth - edgeOffset - edgeBundleHalf)
+				addBundle(-edgeBaseLat, edgeCfg)
+				addBundle(edgeBaseLat, edgeCfg)
+			end
+
+			-- 2. Center & Side Markers (identik dengan StraightRoadGenerator)
 			local isOneWay = laneCount % 2 == 1
-			if isOneWay then
-				if laneCount == 1 then
-					addBundle(0, centerCfg)
-				else
-					for i = 1, laneCount - 1 do
-						addBundle(-roadHalfWidth + i * laneWidth, sideCfg)
-					end
-				end
-			else
+			if not isOneWay or laneCount == 1 then
 				addBundle(0, centerCfg)
-				for i = 1, laneCount - 1 do
-					local lat = -roadHalfWidth + i * laneWidth
-					if math.abs(lat) > 0.1 then
+			end
+			if laneCount >= 3 then
+				if not isOneWay then
+					local halfL = laneCount / 2
+					for i = 1, halfL - 1 do
+						addBundle(-i * laneWidth, sideCfg)
+						addBundle(i * laneWidth, sideCfg)
+					end
+				else
+					local perSide = (laneCount - 1) / 2
+					local halfLW = laneWidth * 0.5
+					for i = 1, perSide do
+						local lat = halfLW + (i - 1) * laneWidth
+						addBundle(-lat, sideCfg)
 						addBundle(lat, sideCfg)
 					end
 				end
-			end
-			if edgeLine > CENTER_OFFSET then
-				addBundle(-edgeLine, edgeCfg)
-				addBundle(edgeLine, edgeCfg)
 			end
 
 			local yRoadMark = hRoadTop + 0.05
@@ -607,9 +612,11 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local girderColor = bridgeStructColor:Lerp(Color3.fromRGB(36, 40, 46), 0.28)
 		local beamCount = math.clamp(math.floor(width / 16) + 1, 2, 5)
 		local outerBeamX = math.max(halfWidth - 2.2, 1.5)
+		local beamXs: { number } = {}
 		for b = 0, beamCount - 1 do
 			local frac = if beamCount == 1 then 0.5 else b / (beamCount - 1)
 			local bx = -outerBeamX + frac * (2 * outerBeamX)
+			table.insert(beamXs, bx)
 			local web = createPart(
 				"BridgeGirder",
 				girderColor,
@@ -685,8 +692,9 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					CFrame.new(rx, baseY + 3.45, 0)
 				)
 				topRail.Parent = targetContainer
+				local postSpan = math.max(length - 0.7, 1)
 				for k = 0, postCount do
-					local zp = -halfZ + (k / postCount) * length
+					local zp = -postSpan * 0.5 + (k / postCount) * postSpan
 					local post = createPart(
 						"BridgeHandrailPost",
 						railMetal,
@@ -700,6 +708,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		elseif bridgeRailing == "Metal" then
 			local railColor = bridgeStructColor:Lerp(Color3.fromRGB(64, 72, 82), 0.3)
 			local postCount = math.clamp(math.floor(length / 8), 2, 90)
+			local postSpan = math.max(length - 0.7, 1)
 			for _, sgn in { -1, 1 } do
 				local baseY = sideTopY(sgn)
 				local rx = sgn * (halfWidth - 0.35)
@@ -714,7 +723,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					bar.Parent = targetContainer
 				end
 				for k = 0, postCount do
-					local zp = -halfZ + (k / postCount) * length
+					local zp = -postSpan * 0.5 + (k / postCount) * postSpan
 					local post = createPart(
 						"BridgeMetalPost",
 						railColor,
@@ -804,15 +813,15 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		end
 
 		if bridgeStyle == "Girder" then
-			-- Coping tepi modern menempel rapi di luar dek + parapet
-			local copingH = roadThickness + 0.55
+			-- Coping bawah tepi dek (di bawah Y = 0, sejajar persis di dalam ±halfWidth agar 0% menonjol di sambungan jalan!)
+			local copingH = 0.55
 			for _, sgn in { -1, 1 } do
 				local coping = createPart(
 					"BridgeCoping",
 					bridgeStructColor,
 					bridgeStructMat,
-					Vector3.new(0.65, copingH, length),
-					CFrame.new(sgn * (halfWidth + 0.325), bottom + copingH * 0.5 - 0.15, 0)
+					Vector3.new(1.05, copingH, girderLen),
+					CFrame.new(sgn * (halfWidth - 0.525), bottom - copingH * 0.5, 0)
 				)
 				coping.Parent = targetContainer
 			end
@@ -1054,10 +1063,86 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		end
 
 		------------------------------------------------------------------------
-		-- 6. PILAR BAWAH (COLUMNS / PIER / NONE)
+		-- 6. PILAR BAWAH (PIER / CUTWATER / SLABPILE / NONE)
+		-- Mendukung bentuk Round (bulat) / Square (kotak), jumlah tiang 1..6,
+		-- diameter/lebar tiang custom, Tapered PierCap (WedgePart), & Bearing pads!
 		------------------------------------------------------------------------
 		if pillarStyle ~= "None" then
-			local capW = math.max(width - 2.2, 4)
+			local capW = math.max(width - 2.0, 4)
+			local bearingColor = Color3.fromRGB(36, 40, 46)
+			local footingColor = pillarColor:Lerp(Color3.fromRGB(64, 70, 78), 0.18)
+
+			-- Helper kepala pilar trapesium miring (Tapered PierCap + Bearing pads di bawah setiap Girder)
+			local function emitTaperedPierCap(pz: number, yCapTop: number, capTotalH: number, capDepth: number, coreW: number)
+				local bearingH = math.min(0.45, capTotalH * 0.16)
+				local bodyTop = yCapTop - bearingH
+				local bodyH = math.max(capTotalH - bearingH, 0.8)
+				local topBandH = math.max(bodyH * 0.45, 0.5)
+				local slopeH = bodyH - topBandH
+
+				-- Bantalan elastomer (Bearing) tepat di bawah setiap balok Girder longitudinal
+				for _, bx in beamXs do
+					if math.abs(bx) <= capW * 0.5 - 0.6 then
+						local brg = createPart(
+							"BridgeBearing",
+							bearingColor,
+							Enum.Material.Metal,
+							Vector3.new(2.1, bearingH, math.min(2.2, capDepth * 0.65)),
+							CFrame.new(bx, yCapTop - bearingH * 0.5, pz)
+						)
+						brg.Parent = targetContainer
+					end
+				end
+
+				-- Pelat atas PierCap penuh selebar capW
+				local topSlab = createPart(
+					"BridgePierCap",
+					pillarColor,
+					pillarMat,
+					Vector3.new(capW, topBandH, capDepth),
+					CFrame.new(0, bodyTop - topBandH * 0.5, pz)
+				)
+				topSlab.Parent = targetContainer
+
+				if slopeH > 0.15 then
+					local clampedCoreW = math.clamp(coreW, 2, capW)
+					local ySlopeTop = bodyTop - topBandH
+					local core = createPart(
+						"BridgePierCap",
+						pillarColor,
+						pillarMat,
+						Vector3.new(clampedCoreW, slopeH, capDepth),
+						CFrame.new(0, ySlopeTop - slopeH * 0.5, pz)
+					)
+					core.Parent = targetContainer
+
+					local wingW = (capW - clampedCoreW) * 0.5
+					if wingW > 0.2 then
+						for _, sgn in { -1, 1 } do
+							local w = Instance.new("WedgePart")
+							w.Anchored = true
+							w.TopSurface = SMOOTH
+							w.BottomSurface = SMOOTH
+							w.Name = "BridgePierCapWing"
+							w.Color = pillarColor
+							w.Material = pillarMat
+							-- Sayap bawah trapesium terbalik: sisi datar di atas (+Y), miring menghadap luar & bawah
+							local lookDir = Vector3.new(sgn, 0, 0)
+							local upDir = Vector3.new(0, -1, 0)
+							local rightDir = lookDir:Cross(upDir)
+							w.Size = Vector3.new(capDepth, slopeH, wingW)
+							w.CFrame = CFrame.fromMatrix(
+								Vector3.new(sgn * (clampedCoreW * 0.5 + wingW * 0.5), ySlopeTop - slopeH * 0.5, pz),
+								rightDir,
+								upDir,
+								-lookDir
+							)
+							w.Parent = targetContainer
+						end
+					end
+				end
+			end
+
 			for idx, pz in pillarZs do
 				-- Lewati pilar reguler yang terlalu dekat dengan menara CableStayed agar tidak tumpang tindih
 				local nearTower = false
@@ -1077,80 +1162,207 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				local avail = yTop - yBot
 
 				if avail <= 1.2 then
-					-- Jarak lantai sangat dekat: buat blok tumpuan/abutment ringkas setinggi pH
 					local padH = math.max(pH - girderDepth * 0.2, 0.8)
 					local pad = createPart(
 						"BridgePillar",
 						pillarColor,
 						pillarMat,
-						Vector3.new(capW, padH, 3.6),
+						Vector3.new(capW, padH, math.max(pillarWidth, 3.6)),
 						CFrame.new(0, bottom - padH * 0.5, pz)
 					)
 					pad.Parent = targetContainer
 					continue
 				end
 
-				local capH = math.min(2.2, avail * 0.25)
-				local footH = math.min(2.0, avail * 0.22)
-				local shaftH = avail - capH - footH
-
-				if pillarStyle == "Pier" then
-					-- T-Pier / Hammerhead beton khas jalan tol layang
-					local cap = createPart(
-						"BridgePierCap",
-						pillarColor,
-						pillarMat,
-						Vector3.new(capW, capH, 3.8),
-						CFrame.new(0, yTop - capH * 0.5, pz)
-					)
-					cap.Parent = targetContainer
-					local shoulderH = math.min(1.6, shaftH * 0.28)
-					local shaftW = math.clamp(width * 0.34, 4.5, 16)
-					if shoulderH > 0.3 then
-						local shoulder = createPart(
-							"BridgePierShoulder",
-							pillarColor,
-							pillarMat,
-							Vector3.new((capW + shaftW) * 0.5, shoulderH, 3.6),
-							CFrame.new(0, yTop - capH - shoulderH * 0.5, pz)
-						)
-						shoulder.Parent = targetContainer
+				if pillarStyle == "Cutwater" then
+					-- Gaya Bina Marga / KemenPU (Foto 5): Tapered PierCap + badan pier ujung membulat pemecah arus + Pile Cap + grup tiang pancang
+					local capH = math.min(3.2, avail * 0.22)
+					local pileGroupH = math.min(math.max(avail * 0.22, 3.0), 10.0)
+					local pileCapH = math.min(2.2, avail * 0.14)
+					if avail < capH + pileCapH + 3.0 then
+						pileGroupH = 0
 					end
-					local coreH = math.max(shaftH - shoulderH, 0.5)
-					local shaft = createPart(
+					local shaftTopY = yTop - capH
+					local shaftBotY = yBot + pileGroupH + pileCapH
+					local shaftH = math.max(shaftTopY - shaftBotY, 0.8)
+
+					-- Lebar & ketebalan badan pier cutwater
+					local totalWallW = math.clamp(pillarWidth * 2.2, math.min(capW * 0.42, 8), capW - 2.0)
+					local wallThick = math.clamp(pillarWidth, 2.4, 12)
+					local noseR = wallThick * 0.5
+					local straightW = math.max(totalWallW - wallThick, 1.0)
+					local capDepth = math.max(wallThick + 1.6, 4.4)
+
+					emitTaperedPierCap(pz, yTop, capH, capDepth, totalWallW)
+
+					-- Badan pilar tengah + 2 hidung silinder membulat (cutwater pemecah arus sungai di kiri & kanan)
+					local midWall = createPart(
 						"BridgePillar",
 						pillarColor,
 						pillarMat,
-						Vector3.new(shaftW, coreH, 3.6),
-						CFrame.new(0, yBot + footH + coreH * 0.5, pz)
+						Vector3.new(straightW, shaftH, wallThick),
+						CFrame.new(0, shaftBotY + shaftH * 0.5, pz)
 					)
-					shaft.Parent = targetContainer
-					local foot = createPart(
-						"BridgePillarFooting",
-						pillarColor:Lerp(Color3.fromRGB(70, 76, 84), 0.15),
+					midWall.Parent = targetContainer
+					for _, sgn in { -1, 1 } do
+						emitBeam(
+							targetContainer,
+							"BridgePillarNose",
+							Vector3.new(sgn * straightW * 0.5, shaftBotY, pz),
+							Vector3.new(sgn * straightW * 0.5, shaftTopY, pz),
+							wallThick,
+							wallThick,
+							pillarColor,
+							pillarMat,
+							true
+						)
+					end
+
+					-- Pile Cap (pangkal bertingkat di bawah badan pilar)
+					local pileCapW = totalWallW + 3.6
+					local pileCapD = wallThick + 3.6
+					local trimH = math.min(0.65, pileCapH * 0.32)
+					local trim = createPart(
+						"BridgePileCapTrim",
+						pillarColor,
 						pillarMat,
-						Vector3.new(shaftW + 3.2, footH, 6.2),
-						CFrame.new(0, yBot + footH * 0.5, pz)
+						Vector3.new(totalWallW + 1.4, trimH, wallThick + 1.4),
+						CFrame.new(0, shaftBotY - trimH * 0.5, pz)
 					)
-					foot.Parent = targetContainer
-				else
-					-- Columns: Pier cap + 2 atau 3 kolom silinder + tapak pondasi
+					trim.Parent = targetContainer
+					local mainCapH = math.max(pileCapH - trimH, 0.5)
+					local pileCap = createPart(
+						"BridgePillarFooting",
+						footingColor,
+						pillarMat,
+						Vector3.new(pileCapW, mainCapH, pileCapD),
+						CFrame.new(0, yBot + pileGroupH + mainCapH * 0.5, pz)
+					)
+					pileCap.Parent = targetContainer
+
+					-- Grup tiang pancang silinder di bawah Pile Cap (2 baris × N pancang, persis diagram Bina Marga)
+					if pileGroupH > 0.6 then
+						local pileDiam = math.clamp(wallThick * 0.32, 1.0, 2.2)
+						local pilesPerRow = math.clamp(math.floor(pileCapW / (pileDiam * 2.2)), 2, 6)
+						local spanX = math.max(pileCapW - pileDiam * 2.0, 1.0)
+						local rowOffZ = math.max(pileCapD * 0.5 - pileDiam * 1.1, pileDiam * 0.7)
+						for _, zSgn in { -1, 1 } do
+							local rowZ = pz + zSgn * rowOffZ
+							for pIdx = 0, pilesPerRow - 1 do
+								local frac = if pilesPerRow == 1 then 0.5 else pIdx / (pilesPerRow - 1)
+								local px = -spanX * 0.5 + frac * spanX
+								emitBeam(
+									targetContainer,
+									"BridgePile",
+									Vector3.new(px, yBot, rowZ),
+									Vector3.new(px, yBot + pileGroupH, rowZ),
+									pileDiam,
+									pileDiam,
+									footingColor,
+									pillarMat,
+									true
+								)
+							end
+						end
+					end
+
+				elseif pillarStyle == "SlabPile" then
+					-- Gaya Slab on Pile (Foto 4 kanan): balok pile-cap ramping menyatu + deretan tiang pancang bulat/kotak
+					local capH = math.min(1.8, avail * 0.18)
+					local footH = math.min(1.2, avail * 0.14)
+					local shaftH = math.max(avail - capH - footH, 0.4)
+					local maxDiamByCap = (capW - 1.2) / math.max(pillarCount, 1) * 0.85
+					local colDiam = math.clamp(pillarWidth, 1.5, math.max(1.5, maxDiamByCap))
+					local capDepth = math.max(colDiam + 1.2, 3.2)
+
+					-- Bantalan tipis + balok pile-cap datar ramping
+					local bearingH = 0.3
+					for _, bx in beamXs do
+						if math.abs(bx) <= capW * 0.5 - 0.5 then
+							local brg = createPart("BridgeBearing", bearingColor, Enum.Material.Metal, Vector3.new(1.8, bearingH, math.min(1.8, capDepth * 0.6)), CFrame.new(bx, yTop - bearingH * 0.5, pz))
+							brg.Parent = targetContainer
+						end
+					end
+					local beamCapH = math.max(capH - bearingH, 0.6)
 					local cap = createPart(
 						"BridgePierCap",
 						pillarColor,
 						pillarMat,
-						Vector3.new(capW, capH, 3.6),
-						CFrame.new(0, yTop - capH * 0.5, pz)
+						Vector3.new(capW, beamCapH, capDepth),
+						CFrame.new(0, yTop - bearingH - beamCapH * 0.5, pz)
 					)
 					cap.Parent = targetContainer
 
-					local colCount = if width > 56 then 3 else 2
-					local colDiam = math.clamp(width * 0.075, 2.4, 4.4)
-					local outerColX = math.max(capW * 0.5 - colDiam * 0.85, 1.5)
-					for c = 0, colCount - 1 do
-						local frac = if colCount == 1 then 0.5 else c / (colCount - 1)
-						local cx = -outerColX + frac * (2 * outerColX)
-						if shaftH > 0.2 then
+					local outerColX = if pillarCount == 1 then 0 else math.max(capW * 0.5 - colDiam * 0.75 - 0.6, 0.5)
+					for c = 0, pillarCount - 1 do
+						local frac = if pillarCount == 1 then 0.5 else c / (pillarCount - 1)
+						local cx = if pillarCount == 1 then 0 else (-outerColX + frac * (2 * outerColX))
+						if pillarShape == "Square" then
+							local col = createPart("BridgePillar", pillarColor, pillarMat, Vector3.new(colDiam, shaftH, colDiam), CFrame.new(cx, yBot + footH + shaftH * 0.5, pz))
+							col.Parent = targetContainer
+							local ft = createPart("BridgePillarFooting", footingColor, pillarMat, Vector3.new(colDiam + 1.0, footH, colDiam + 1.0), CFrame.new(cx, yBot + footH * 0.5, pz))
+							ft.Parent = targetContainer
+						else
+							emitBeam(targetContainer, "BridgePillar", Vector3.new(cx, yBot + footH, pz), Vector3.new(cx, yTop - capH, pz), colDiam, colDiam, pillarColor, pillarMat, true)
+							emitBeam(targetContainer, "BridgePillarFooting", Vector3.new(cx, yBot, pz), Vector3.new(cx, yBot + footH, pz), colDiam + 1.1, colDiam + 1.1, footingColor, pillarMat, true)
+						end
+					end
+
+				else
+					-- Gaya Pier (Foto 3 & Foto 4 kiri): Tapered PierCap miring + Bearing pads + 1..6 tiang Round (bulat) atau Square (kotak)
+					local capH = math.min(3.2, avail * 0.24)
+					local footH = math.min(2.2, avail * 0.20)
+					local shaftH = math.max(avail - capH - footH, 0.4)
+					local maxDiamByCap = (capW - 1.2) / math.max(pillarCount, 1) * 0.92
+					local colDiam = math.clamp(pillarWidth, 1.5, math.max(1.5, maxDiamByCap))
+					local capDepth = math.max(colDiam + 1.5, 4.0)
+
+					local outerColX = if pillarCount == 1 then 0 else math.max(capW * 0.5 - colDiam * 0.85 - 1.2, colDiam * 0.6)
+					local coreSpanW = if pillarCount == 1
+						then math.min(colDiam + 1.4, capW)
+						else math.min(outerColX * 2 + colDiam + 1.0, capW)
+
+					emitTaperedPierCap(pz, yTop, capH, capDepth, coreSpanW)
+
+					-- Cek apakah tapak pondasi antar kolom saling berdekatan -> satukan jadi shared footing agar 0% Z-fighting
+					local footDiam = colDiam + 2.6
+					local colPitch = if pillarCount > 1 then (outerColX * 2) / (pillarCount - 1) else math.huge
+					local useSharedFooting = pillarCount > 1 and colPitch < footDiam + 0.6
+
+					if useSharedFooting then
+						local sharedFoot = createPart(
+							"BridgePillarFooting",
+							footingColor,
+							pillarMat,
+							Vector3.new(math.min(outerColX * 2 + footDiam, capW + 2.0), footH, footDiam),
+							CFrame.new(0, yBot + footH * 0.5, pz)
+						)
+						sharedFoot.Parent = targetContainer
+					end
+
+					for c = 0, pillarCount - 1 do
+						local frac = if pillarCount == 1 then 0.5 else c / (pillarCount - 1)
+						local cx = if pillarCount == 1 then 0 else (-outerColX + frac * (2 * outerColX))
+						if pillarShape == "Square" then
+							local col = createPart(
+								"BridgePillar",
+								pillarColor,
+								pillarMat,
+								Vector3.new(colDiam, shaftH, colDiam),
+								CFrame.new(cx, yBot + footH + shaftH * 0.5, pz)
+							)
+							col.Parent = targetContainer
+							if not useSharedFooting then
+								local ft = createPart(
+									"BridgePillarFooting",
+									footingColor,
+									pillarMat,
+									Vector3.new(footDiam, footH, footDiam),
+									CFrame.new(cx, yBot + footH * 0.5, pz)
+								)
+								ft.Parent = targetContainer
+							end
+						else
 							emitBeam(
 								targetContainer,
 								"BridgePillar",
@@ -1162,15 +1374,21 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 								pillarMat,
 								true
 							)
+							if not useSharedFooting then
+								-- Tapak pondasi silinder bulat (persis Foto 3!)
+								emitBeam(
+									targetContainer,
+									"BridgePillarFooting",
+									Vector3.new(cx, yBot, pz),
+									Vector3.new(cx, yBot + footH, pz),
+									footDiam,
+									footDiam,
+									footingColor,
+									pillarMat,
+									true
+								)
+							end
 						end
-						local foot = createPart(
-							"BridgePillarFooting",
-							pillarColor:Lerp(Color3.fromRGB(70, 76, 84), 0.15),
-							pillarMat,
-							Vector3.new(colDiam + 2.2, footH, colDiam + 2.2),
-							CFrame.new(cx, yBot + footH * 0.5, pz)
-						)
-						foot.Parent = targetContainer
 					end
 				end
 

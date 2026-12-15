@@ -495,7 +495,13 @@ local BRIDGE_STYLES = {
 	{ Id = "CableStayed", Label = "Cable" },
 }
 local BRIDGE_RAILINGS = { "Barrier", "Metal", "None" }
-local BRIDGE_PILLAR_STYLES = { "Columns", "Pier", "None" }
+local BRIDGE_PILLAR_STYLES = {
+	{ Id = "Pier", Label = "Pier" },
+	{ Id = "Cutwater", Label = "Cutwater" },
+	{ Id = "SlabPile", Label = "SlabPile" },
+	{ Id = "None", Label = "None" },
+}
+local BRIDGE_PILLAR_SHAPES = { "Round", "Square" }
 
 -- Kartu konfigurasi struktur khusus BridgeRoad (4 gaya jembatan, railing, & pilar + Snap Pillars to Ground)
 local function BridgePanel(props: {
@@ -510,9 +516,11 @@ local function BridgePanel(props: {
 	end
 	local s = state :: any
 	local style: string = s.BridgeStyle or "Girder"
-	local pillarStyle: string = s.BridgePillarStyle or "Columns"
+	local pillarStyle: string = s.BridgePillarStyle or "Pier"
+	local pillarShape: string = s.BridgePillarShape or "Round"
 	local hasSuperstructure = style ~= "Girder"
 	local hasPillars = pillarStyle ~= "None"
+	local isMultiColCapable = hasPillars and pillarStyle ~= "Cutwater"
 
 	local styleChips: { [string]: any } = {}
 	for idx, item in BRIDGE_STYLES do
@@ -539,13 +547,25 @@ local function BridgePanel(props: {
 	end
 
 	local pillarChips: { [string]: any } = {}
-	for idx, mode in BRIDGE_PILLAR_STYLES do
-		pillarChips[mode] = e(ChipForToggle, {
-			Text = mode,
-			IsCurrent = pillarStyle == mode,
+	for idx, item in BRIDGE_PILLAR_STYLES do
+		pillarChips[item.Id] = e(ChipForToggle, {
+			Text = item.Label,
+			IsCurrent = pillarStyle == item.Id,
 			LayoutOrder = idx,
 			OnClick = function()
-				props.SetSegmentAttribute("BridgePillarStyle", mode)
+				props.SetSegmentAttribute("BridgePillarStyle", item.Id)
+			end,
+		})
+	end
+
+	local shapeChips: { [string]: any } = {}
+	for idx, mode in BRIDGE_PILLAR_SHAPES do
+		shapeChips[mode] = e(ChipForToggle, {
+			Text = mode,
+			IsCurrent = pillarShape == mode,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.SetSegmentAttribute("BridgePillarShape", mode)
 			end,
 		})
 	end
@@ -622,11 +642,60 @@ local function BridgePanel(props: {
 		PillarLabel = e(FieldSubLabel, { Text = "Support Pillars", LayoutOrder = nextOrder() }),
 		PillarRow = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "<b>Columns</b>: pier cap + twin/triple round columns.\n<b>Pier</b>: solid hammerhead T-pier.\n<b>None</b>: floating span without piers.",
+				HelpRichText = "<b>Pier</b>: tapered pier cap + bearings + 1 to 6 round/square columns.\n<b>Cutwater</b>: solid river wall pier with rounded cutwater noses + pile cap &amp; pile group.\n<b>SlabPile</b>: slim beam cap + pile columns.\n<b>None</b>: floating span.",
 			}),
 			LayoutOrder = nextOrder(),
 			Subject = e(SegmentedTrack, { Children = pillarChips }),
 		}),
+		PillarShapeLabel = if isMultiColCapable
+			then e(FieldSubLabel, { Text = "Pillar Shape", LayoutOrder = nextOrder() })
+			else nil,
+		PillarShapeRow = if isMultiColCapable
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "<b>Round</b>: cylindrical concrete piers &amp; round footings.\n<b>Square</b>: rectangular columns &amp; square footings.",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(SegmentedTrack, { Children = shapeChips }),
+			})
+			else nil,
+		PillarCount = if isMultiColCapable
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Number of support columns per row (1 = single central pier, 2–3 = multi-column pier, 4–6 = slab-on-pile).",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(NumberInput, {
+					Label = "Pillars / Row",
+					Value = s.BridgePillarCount or 2,
+					ValueEntered = function(value: number): number?
+						local cnt = math.clamp(math.round(value), 1, 6)
+						props.SetSegmentAttribute("BridgePillarCount", cnt)
+						return cnt
+					end,
+				}),
+			})
+			else nil,
+		PillarWidth = if hasPillars
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = if isMultiColCapable and pillarShape == "Round"
+						then "Diameter of each cylindrical pillar column in studs (1.5 to 30)."
+						else "Thickness / width of the pillar shaft in studs (1.5 to 30).",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(NumberInput, {
+					Label = if isMultiColCapable and pillarShape == "Round" then "Pillar Diameter" else "Pillar Width",
+					Unit = "st",
+					Value = s.BridgePillarWidth or 4.5,
+					ValueEntered = function(value: number): number?
+						local w = math.clamp(value, 1.5, 30)
+						props.SetSegmentAttribute("BridgePillarWidth", w)
+						return w
+					end,
+				}),
+			})
+			else nil,
 		PillarSpacing = if hasPillars
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {

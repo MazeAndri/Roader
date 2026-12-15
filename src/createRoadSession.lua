@@ -137,6 +137,9 @@ export type SelectionState = {
 	BridgeStructureMaterial: Enum.Material,
 	BridgeRailing: string,
 	BridgePillarStyle: string,
+	BridgePillarShape: string,
+	BridgePillarCount: number,
+	BridgePillarWidth: number,
 	BridgePillarSpacing: number,
 	BridgePillarHeight: number,
 	BridgeHasSnappedPillars: boolean,
@@ -213,7 +216,7 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so RoadHelper works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "2.8.0"
+local ROADER_GEN_VERSION = "2.8.1"
 
 -- Memastikan ProceduralModel memakai generator Roader v2.4 (3 zona marka Center/Side/Edge, Kanstin/Curb belang 2 warna, Trotoar Marker + Nat Beton, serta Road/Sidewalk Color & Material).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
@@ -2201,7 +2204,13 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			BridgeStructureColor = readCol("BridgeStructureColor", Color3.fromRGB(200, 205, 212)),
 			BridgeStructureMaterial = readMat("BridgeStructureMaterial", Enum.Material.Metal),
 			BridgeRailing = (m:GetAttribute("BridgeRailing") :: string?) or "Barrier",
-			BridgePillarStyle = (m:GetAttribute("BridgePillarStyle") :: string?) or "Columns",
+			BridgePillarStyle = (function()
+				local ps = (m:GetAttribute("BridgePillarStyle") :: string?) or "Pier"
+				return if ps == "Columns" then "Pier" else ps
+			end)(),
+			BridgePillarShape = (m:GetAttribute("BridgePillarShape") :: string?) or "Round",
+			BridgePillarCount = (m:GetAttribute("BridgePillarCount") :: number?) or 2,
+			BridgePillarWidth = (m:GetAttribute("BridgePillarWidth") :: number?) or 4.5,
 			BridgePillarSpacing = (m:GetAttribute("BridgePillarSpacing") :: number?) or 48,
 			BridgePillarHeight = (m:GetAttribute("BridgePillarHeight") :: number?) or 30,
 			BridgeHasSnappedPillars = (function()
