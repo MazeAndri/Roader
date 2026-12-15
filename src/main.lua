@@ -77,10 +77,11 @@ return function(plugin: Plugin, panel: DockWidgetPluginGui, buttonClicked: Signa
 			reactRoot:render(React.createElement(RoadHelperGui, {
 				GuiState = getGuiState(),
 				SelectionState = if session then session.GetSelectionState() else { Kind = "none" :: "none" },
-				SetAdjustValue = function(axis: RoadMath.AdjustAxis, value: number)
+				SetAdjustValue = function(axis: RoadMath.AdjustAxis, value: number): number?
 					if session then
-						session.SetAdjustValue(axis, value)
+						return session.SetAdjustValue(axis, value)
 					end
+					return value
 				end,
 				SetBlend = function(value: boolean)
 					if session then

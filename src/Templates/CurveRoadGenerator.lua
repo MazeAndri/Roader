@@ -175,10 +175,10 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local edgeLine = roadHalfWidth - EDGE_INSET
 		-- Blue adjustments apply to the entry end of the road (u = 0), red to the exit
 		-- end (u = 1) — matching the colors of the snapping helper cubes.
-		local gradeStartSlope = math.tan(math.rad(attributes.AdjustBlueGrade or 0))
-		local gradeEndSlope = math.tan(math.rad(attributes.AdjustRedGrade or 0))
-		local bankStart = math.rad(attributes.AdjustBlueBank or 0)
-		local bankEnd = math.rad(attributes.AdjustRedBank or 0)
+		local gradeStartSlope = math.tan(math.rad(math.clamp(attributes.AdjustBlueGrade or 0, -80, 80)))
+		local gradeEndSlope = math.tan(math.rad(math.clamp(attributes.AdjustRedGrade or 0, -80, 80)))
+		local bankStart = math.rad(math.clamp(attributes.AdjustBlueBank or 0, -85, 85))
+		local bankEnd = math.rad(math.clamp(attributes.AdjustRedBank or 0, -85, 85))
 		local hasVerticality = size.Y / 2 >= 0.01
 			or gradeStartSlope ~= 0 or gradeEndSlope ~= 0
 			or bankStart ~= 0 or bankEnd ~= 0
@@ -296,27 +296,130 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local t1x, t1z = rot2(1, 0, dirEnd)
 
 		-- Fillet construction: intersect the entry ray and the reversed exit ray at a
-		-- corner K, then join them with the largest arc tangent to both; the length
-		-- left over on each ray becomes a straight run (at least one of them is zero,
-		-- matching the old quarter-circle + straights construction at zero turns).
+		-- corner K, then join them with the largest arc tangent to both. Jika tangen
+		-- sejajar (denom ≈ 0, mis. Dir = 90°) atau sinar berpotongan di belakang ujung,
+		-- otomatis fallback ke biarc bebas singularitas agar kurva tidak NaN/lepas.
 		local vx, vz = p1x - p0x, p1z - p0z
 		local denom = t0x * t1z - t0z * t1x -- cross(T0, T1); negative = clockwise turn
-		local rayA = (vx * t1z - vz * t1x) / denom
-		local rayB = -(vx * t0z - vz * t0x) / denom
-		local sweepAngle = math.acos(math.clamp(t0x * t1x + t0z * t1z, -1, 1))
-		local side = if denom < 0 then 1 else -1
-		local tanHalf = math.max(math.tan(sweepAngle / 2), 1e-4)
-		local filletT = math.max(math.min(rayA, rayB), 0.01)
-		local r = filletT / tanHalf
-		local lEntry = math.max(rayA - filletT, 0)
-		local lExit = math.max(rayB - filletT, 0)
-		local arcLen = r * sweepAngle
-		local totalLen = lEntry + arcLen + lExit
+		local rayA, rayB = 0, 0
+		local useFillet = false
+		if math.abs(denom) > 1e-4 then
+			rayA = (vx * t1z - vz * t1x) / denom
+			rayB = -(vx * t0z - vz * t0x) / denom
+			if rayA > 0.01 and rayB > 0.01 then
+				useFillet = true
+			end
+		end
 
-		-- arc start point, arc centre, and exit tangent point
-		local ax, az = p0x + t0x * lEntry, p0z + t0z * lEntry
-		local ox, oz = ax + t0z * side * r, az - t0x * side * r
-		local bx, bz = p1x - t1x * lExit, p1z - t1z * lExit
+		local totalLen: number
+		local pathAt: (number) -> (number, number, number, number)
+		if useFillet then
+			local sweepAngle = math.acos(math.clamp(t0x * t1x + t0z * t1z, -1, 1))
+			local side = if denom < 0 then 1 else -1
+			local tanHalf = math.max(math.tan(sweepAngle / 2), 1e-4)
+			local filletT = math.max(math.min(rayA, rayB), 0.01)
+			local r = filletT / tanHalf
+			local lEntry = math.max(rayA - filletT, 0)
+			local lExit = math.max(rayB - filletT, 0)
+			local arcLen = r * sweepAngle
+			totalLen = math.max(lEntry + arcLen + lExit, 1e-4)
+
+			-- arc start point, arc centre, and exit tangent point
+			local ax, az = p0x + t0x * lEntry, p0z + t0z * lEntry
+			local ox, oz = ax + t0z * side * r, az - t0x * side * r
+			local bx, bz = p1x - t1x * lExit, p1z - t1z * lExit
+
+			pathAt = function(s)
+				if s <= lEntry then
+					return p0x + t0x * s, p0z + t0z * s, t0x, t0z
+				elseif s <= lEntry + arcLen then
+					local phi = side * (s - lEntry) / r
+					local rx, rz = rot2(ax - ox, az - oz, phi)
+					local fx, fz = rot2(t0x, t0z, phi)
+					return ox + rx, oz + rz, fx, fz
+				end
+				local s2 = s - lEntry - arcLen
+				return bx + t1x * s2, bz + t1z * s2, t1x, t1z
+			end
+		else
+			-- Fallback biarc: menghubungkan (p0, t0) ke (p1, t1) secara mulus pada semua sudut Dir
+			local qa = 2 * (1 - (t0x * t1x + t0z * t1z))
+			local qb = 2 * (vx * (t0x + t1x) + vz * (t0z + t1z))
+			local qc = -(vx * vx + vz * vz)
+			local jx, jz, jtx, jtz
+			if qa >= 1e-9 then
+				local disc = math.sqrt(math.max(qb * qb - 4 * qa * qc, 0))
+				local d = if qb >= 0
+					then (-2 * qc) / math.max(qb + disc, 1e-9)
+					else (-qb + disc) / (2 * qa)
+				jx = (p0x + p1x + d * (t0x - t1x)) / 2
+				jz = (p0z + p1z + d * (t0z - t1z)) / 2
+				jtx = (vx - d * (t0x + t1x)) / (2 * d)
+				jtz = (vz - d * (t0z + t1z)) / (2 * d)
+				local jtLen = math.sqrt(jtx * jtx + jtz * jtz)
+				if jtLen > 1e-9 then
+					jtx /= jtLen
+					jtz /= jtLen
+				else
+					jtx, jtz = t0x, t0z
+				end
+			else
+				jx = (p0x + p1x) / 2
+				jz = (p0z + p1z) / 2
+				local vLen2 = vx * vx + vz * vz
+				local dotVT = vx * t0x + vz * t0z
+				local k = if vLen2 > 1e-12 then (2 * dotVT) / vLen2 else 0
+				jtx = k * vx - t0x
+				jtz = k * vz - t0z
+				local jtLen = math.sqrt(jtx * jtx + jtz * jtz)
+				if jtLen > 1e-9 then
+					jtx /= jtLen
+					jtz /= jtLen
+				else
+					jtx, jtz = t0x, t0z
+				end
+			end
+
+			local function makeArc(px, pz, tx, tz, qx, qz)
+				local cx, cz = qx - px, qz - pz
+				local chord2 = cx * cx + cz * cz
+				local crossTC = tx * cz - tz * cx
+				if chord2 < 1e-12 or math.abs(crossTC) < 1e-9 * chord2 then
+					return { straight = true, len = math.sqrt(chord2), px = px, pz = pz, tx = tx, tz = tz }
+				end
+				local nx, nz = tz, -tx
+				local tc = chord2 / (2 * (nx * cx + nz * cz))
+				local ox, oz = px + nx * tc, pz + nz * tc
+				local radius = math.abs(tc)
+				local sweep = math.atan2(qx - ox, qz - oz) - math.atan2(px - ox, pz - oz)
+				if tc > 0 then
+					sweep %= (2 * math.pi)
+				else
+					sweep = -((-sweep) % (2 * math.pi))
+				end
+				return { len = radius * math.abs(sweep), px = px, pz = pz, tx = tx, tz = tz, ox = ox, oz = oz, sweep = sweep }
+			end
+			local function arcAt(arc, s)
+				if arc.straight then
+					return arc.px + arc.tx * s, arc.pz + arc.tz * s, arc.tx, arc.tz
+				end
+				local phi = arc.sweep * (s / arc.len)
+				local rx, rz = rot2(arc.px - arc.ox, arc.pz - arc.oz, phi)
+				local fx, fz = rot2(arc.tx, arc.tz, phi)
+				return arc.ox + rx, arc.oz + rz, fx, fz
+			end
+
+			local arc1 = makeArc(p0x, p0z, t0x, t0z, jx, jz)
+			local arc2 = makeArc(jx, jz, jtx, jtz, p1x, p1z)
+			totalLen = math.max(arc1.len + arc2.len, 1e-4)
+
+			pathAt = function(s)
+				if s <= arc1.len then
+					return arcAt(arc1, s)
+				end
+				return arcAt(arc2, math.min(s - arc1.len, arc2.len))
+			end
+		end
 
 		local climbSign = if attributes.Flip then -1 else 1
 		local climbBase = if attributes.Flip then size.Y else 0
@@ -337,20 +440,6 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			return (climbSign * size.Y * (6 * u * (1 - u))
 				+ gradeStartM * (3 * u * u - 4 * u + 1)
 				+ gradeEndM * (3 * u * u - 2 * u)) / totalLen
-		end
-
-		-- centre-line (x, z) and horizontal forward (fx, fz) at arc length s
-		local function pathAt(s)
-			if s <= lEntry then
-				return p0x + t0x * s, p0z + t0z * s, t0x, t0z
-			elseif s <= lEntry + arcLen then
-				local phi = side * (s - lEntry) / r
-				local rx, rz = rot2(ax - ox, az - oz, phi)
-				local fx, fz = rot2(t0x, t0z, phi)
-				return ox + rx, oz + rz, fx, fz
-			end
-			local s2 = s - lEntry - arcLen
-			return bx + t1x * s2, bz + t1z * s2, t1x, t1z
 		end
 		-- Bank rolls the cross-section about the (pitched) tangent — i.e. it applies
 		-- after dir and grade — blending from AdjustBlueBank (entry) to AdjustRedBank (exit) with a

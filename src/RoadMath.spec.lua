@@ -558,4 +558,36 @@ return function(t: TestTypes.TestContext)
 		local joinEnd = RoadMath.getEndpoint(newSeg, joinId)
 		t.expect((joinEnd.WorldCFrame.Position - openEnd.WorldCFrame.Position).Magnitude < 0.001).toBe(true)
 	end)
+
+	t.test("normalizeDir and getEffectiveAdjustValue: wraps 810 deg and respects Flip sign", function()
+		t.expect(RoadMath.normalizeDir(810)).toBe(90)
+		t.expect(RoadMath.normalizeDir(-270)).toBe(90)
+		t.expect(RoadMath.normalizeDir(180)).toBe(180)
+		t.expect(RoadMath.normalizeDir(-180)).toBe(180)
+		t.expect(RoadMath.normalizeDir(360)).toBe(0)
+		t.expect(RoadMath.clampGrade(95)).toBe(80)
+		t.expect(RoadMath.clampBank(-120)).toBe(-85)
+
+		local flipped = makeSegment("Straight", Vector3.new(WIDTH + 40, 0, 100), CFrame.identity, true);
+		(flipped.Model :: any).attrs.AdjustRedDir = 810
+		local red = RoadMath.getEndpoint(flipped, "Red")
+		-- Flip=true negates effective Dir: -810 wraps to -90
+		t.expect(RoadMath.getEffectiveAdjustValue(red, "Dir")).toBe(-90)
+	end)
+
+	t.test("placeNewSegment & findJoint: 90 deg end steps placement box by 90 deg and seals joint", function()
+		local segA = makeSegment("Straight", Vector3.new(WIDTH, 0, 200), CFrame.identity);
+		(segA.Model :: any).attrs.AdjustRedDir = 90
+		local openEnd = RoadMath.getEndpoint(segA, "Red")
+		local kind, joinId, pivot, size = RoadMath.placeNewSegment(openEnd, "Straight", WIDTH)
+		local matching = RoadMath.matchingAdjust(openEnd, joinId)
+		t.expect(matching.Dir).toBe(0)
+		local newSeg = makeSegment(kind, size, pivot);
+		(newSeg.Model :: any).attrs[RoadMath.adjustAttributeName(joinId, "Dir")] = matching.Dir
+		local joined = RoadMath.getEndpoint(newSeg, joinId)
+		expectFuzzy(t, RoadMath.actualOutwardDirection(joined), -RoadMath.actualOutwardDirection(openEnd))
+		-- Joint must be detected as closed despite 90 deg rotated nominal boxes
+		local joint = RoadMath.findJoint(openEnd, { segA, newSeg })
+		t.expect(joint ~= nil).toBe(true)
+	end)
 end

@@ -260,10 +260,13 @@ end
 -- yaw applied about the frame's up axis, position unchanged. Used to align
 -- handles and hover UX with the face rather than the bounding box.
 function RoadMath.actualEndpointFrame(endpoint: Endpoint): CFrame
+	local frame = endpoint.WorldCFrame
+	if endpoint.Segment.Kind == "Intersection" then
+		return frame
+	end
 	local dirName = if endpoint.Id == "Blue" then "AdjustBlueDir" else "AdjustRedDir"
 	local dirAngle = math.rad(getNumberAttribute(endpoint.Segment.Model, dirName, 0))
 	dirAngle *= RoadMath.flipFactor(endpoint.Segment, "Dir")
-	local frame = endpoint.WorldCFrame
 	if dirAngle == 0 then
 		return frame
 	end
@@ -274,10 +277,13 @@ end
 -- world space, horizontal component only. Used for placing new segments off an
 -- open end so they align with the face rather than the nominal frame.
 function RoadMath.actualOutwardDirection(endpoint: Endpoint): Vector3
+	local nominalOutward = endpoint.WorldCFrame.LookVector
+	if endpoint.Segment.Kind == "Intersection" then
+		return nominalOutward
+	end
 	local dirName = if endpoint.Id == "Blue" then "AdjustBlueDir" else "AdjustRedDir"
 	local dirAngle = math.rad(getNumberAttribute(endpoint.Segment.Model, dirName, 0))
 	dirAngle *= RoadMath.flipFactor(endpoint.Segment, "Dir")
-	local nominalOutward = endpoint.WorldCFrame.LookVector
 	local up = endpoint.WorldCFrame.UpVector
 	return CFrame.fromAxisAngle(up, dirAngle):VectorToWorldSpace(nominalOutward)
 end
@@ -290,7 +296,9 @@ end
 -- endpoint), or nil if the endpoint is open.
 function RoadMath.findJoint(endpoint: Endpoint, segments: { SegmentInfo }): Endpoint?
 	local position = endpoint.WorldCFrame.Position
-	local outward = endpoint.WorldCFrame.LookVector
+	-- Bandingkan arah wajah aktual (bukan hanya bounding box nominal) agar sambungan
+	-- dengan sudut Dir besar (mis. 90°) tetap dikenali sebagai joint tertutup.
+	local outward = RoadMath.actualOutwardDirection(endpoint)
 	local bestEndpoint: Endpoint? = nil
 	local bestDistance = RoadMath.JOINT_TOLERANCE
 	for _, segment in segments do
@@ -301,7 +309,7 @@ function RoadMath.findJoint(endpoint: Endpoint, segments: { SegmentInfo }): Endp
 			local other = RoadMath.getEndpoint(segment, id)
 			local distance = (other.WorldCFrame.Position - position).Magnitude
 			-- Faces must roughly oppose to count as a joint
-			if distance <= bestDistance and other.WorldCFrame.LookVector:Dot(outward) < -0.5 then
+			if distance <= bestDistance and RoadMath.actualOutwardDirection(other):Dot(outward) < -0.5 then
 				bestDistance = distance
 				bestEndpoint = other
 			end
@@ -400,12 +408,62 @@ end
 
 export type AdjustAxis = "Dir" | "Grade" | "Bank"
 
+RoadMath.MAX_GRADE_DEGREES = 80
+RoadMath.MAX_BANK_DEGREES = 85
+
+local function tidyAngle(degrees: number): number
+	local rounded = math.round(degrees * 1000) / 1000
+	if rounded == 0 then
+		return 0 -- hindari -0 saat ditampilkan di UI
+	end
+	return rounded
+end
+
+-- Bungkus sudut Direction ke rentang (-180, 180] agar tidak menumpuk menjadi 450°, 810°, dst.
+function RoadMath.normalizeDir(degrees: number): number
+	local wrapped = ((degrees + 180) % 360) - 180
+	if wrapped <= -180 then
+		wrapped = 180
+	end
+	return tidyAngle(wrapped)
+end
+
+-- Batasi Grade agar tan(grade) di generator tidak pernah meledak ke tak hingga di ±90°.
+function RoadMath.clampGrade(degrees: number): number
+	return tidyAngle(math.clamp(degrees, -RoadMath.MAX_GRADE_DEGREES, RoadMath.MAX_GRADE_DEGREES))
+end
+
+-- Batasi Bank di bawah ±90° agar normal permukaan jalan tidak terbalik saat ekstrusi.
+function RoadMath.clampBank(degrees: number): number
+	return tidyAngle(math.clamp(degrees, -RoadMath.MAX_BANK_DEGREES, RoadMath.MAX_BANK_DEGREES))
+end
+
+function RoadMath.normalizeAdjustValue(axis: AdjustAxis, degrees: number): number
+	if axis == "Dir" then
+		return RoadMath.normalizeDir(degrees)
+	elseif axis == "Grade" then
+		return RoadMath.clampGrade(degrees)
+	else
+		return RoadMath.clampBank(degrees)
+	end
+end
+
 function RoadMath.adjustAttributeName(id: EndpointId, axis: AdjustAxis): string
 	return "Adjust" .. (if id == "Blue" then "Blue" else "Red") .. axis
 end
 
 function RoadMath.getAdjustValue(endpoint: Endpoint, axis: AdjustAxis): number
 	return getNumberAttribute(endpoint.Segment.Model, RoadMath.adjustAttributeName(endpoint.Id, axis), 0)
+end
+
+-- Nilai Adjust efektif dalam kerangka luar (world/gizmo) di endpoint tersebut:
+-- selalu konsisten dengan arah cincin rotasi dan invarian terhadap Flip / SwapEnds.
+function RoadMath.getEffectiveAdjustValue(endpoint: Endpoint, axis: AdjustAxis): number
+	if endpoint.Segment.Kind == "Intersection" then
+		return 0
+	end
+	local sign = RoadMath.adjustDeltaSign(endpoint, endpoint, axis)
+	return RoadMath.normalizeAdjustValue(axis, sign * RoadMath.getAdjustValue(endpoint, axis))
 end
 
 --[[
@@ -451,33 +509,42 @@ function RoadMath.adjustDeltaSign(selected: Endpoint, target: Endpoint, axis: Ad
 		return flipFactor
 	end
 	local colorSign = if target.Id == "Red" then 1 else -1
-	local facing = target.WorldCFrame.LookVector:Dot(selected.WorldCFrame.LookVector)
+	local facing = RoadMath.actualOutwardDirection(target):Dot(RoadMath.actualOutwardDirection(selected))
 	local facingSign = if facing >= 0 then 1 else -1
 	return colorSign * facingSign * flipFactor
 end
 
 -- The frame new segments are placed against. Normally the endpoint's
--- nominal frame, but an intersection's angled X exits square their outward
--- direction to the intersection's own box axis: the new segment stays
--- box-aligned with the intersection, and its joining end's Dir adjust takes
--- up the skew instead (see matchingAdjust).
+-- nominal frame, but:
+-- 1. An intersection's angled X exits square their outward direction to the
+--    intersection's own box axis (matchingAdjust takes up the skew).
+-- 2. A road end whose effective Dir exceeds ±45° steps its placement frame by
+--    90° increments so the new segment stays grid-aligned while keeping its
+--    residual Dir within [-45°, 45°] (mencegah Straight baru terjepit di Size.Z=8
+--    atau Curve baru mengalami singularitas denom=0 saat Dir=90°).
 function RoadMath.placementFrame(endpoint: Endpoint): CFrame
 	if endpoint.Segment.Kind == "Intersection" and (endpoint.Id == "XPlus" or endpoint.Id == "XMinus") then
 		local s = if endpoint.Id == "XPlus" then 1 else -1
 		local outward = endpoint.Segment.Pivot:VectorToWorldSpace(Vector3.new(s, 0, 0))
 		return CFrame.lookAlong(endpoint.WorldCFrame.Position, outward)
 	end
+	if endpoint.Segment.Kind ~= "Intersection" then
+		local effectiveDir = RoadMath.normalizeDir(
+			RoadMath.flipFactor(endpoint.Segment, "Dir") * RoadMath.getAdjustValue(endpoint, "Dir")
+		)
+		if math.abs(effectiveDir) > 45 then
+			local stepYaw = math.rad(math.round(effectiveDir / 90) * 90)
+			local frame = endpoint.WorldCFrame
+			return CFrame.fromAxisAngle(frame.UpVector, stepYaw) * (frame - frame.Position) + frame.Position
+		end
+	end
 	return endpoint.WorldCFrame
 end
 
 -- The Adjust values a newly added segment's joining end must have to mate
 -- flush with the given open end. The new model is placed aligned with the
--- open end's nominal frame (not its Dir-rotated face), so the joining end
--- needs the same effective world Dir yaw as the open end: rotating both
--- faces of a joint by the same world yaw keeps them flush. The world yaw of
--- any end is flipFactor("Dir") * attribute about +Y regardless of end color,
--- and the new segment is unflipped, so its attribute is the effective yaw
--- directly.
+-- open end's placement frame, so the joining end takes the residual yaw
+-- between that placement frame and the open end's actual face.
 function RoadMath.matchingAdjust(openEnd: Endpoint, newEndId: EndpointId): { Dir: number, Grade: number, Bank: number }
 	if openEnd.Segment.Kind == "Intersection" then
 		-- Flat exits: no grade/bank. Dir takes up the yaw between the
@@ -486,18 +553,21 @@ function RoadMath.matchingAdjust(openEnd: Endpoint, newEndId: EndpointId): { Dir
 		local n = RoadMath.placementFrame(openEnd).LookVector
 		local d = openEnd.WorldCFrame.LookVector
 		local yaw = math.deg(math.atan2(n:Cross(d).Y, n:Dot(d)))
-		return { Dir = math.round(yaw * 100) / 100, Grade = 0, Bank = 0 }
+		return { Dir = RoadMath.normalizeDir(math.round(yaw * 100) / 100), Grade = 0, Bank = 0 }
 	end
 	local openColorSign = if openEnd.Id == "Red" then 1 else -1
 	local newColorSign = if newEndId == "Red" then 1 else -1
 	local k = -openColorSign * newColorSign
-	-- The new segment is created unflipped, but the open end's attribute
-	-- values must be converted through its own flip factors to get their
-	-- actual world meaning.
+	-- Konversi Dir ke yaw dunia efektif lalu kurangi langkah rotasi 90° yang sudah
+	-- diserap oleh placementFrame sehingga sambungan tetap rapat tanpa Dir ekstrem.
+	local effectiveDir = RoadMath.normalizeDir(
+		RoadMath.flipFactor(openEnd.Segment, "Dir") * RoadMath.getAdjustValue(openEnd, "Dir")
+	)
+	local stepDeg = if math.abs(effectiveDir) > 45 then math.round(effectiveDir / 90) * 90 else 0
 	return {
-		Dir = RoadMath.flipFactor(openEnd.Segment, "Dir") * RoadMath.getAdjustValue(openEnd, "Dir"),
-		Grade = k * RoadMath.flipFactor(openEnd.Segment, "Grade") * RoadMath.getAdjustValue(openEnd, "Grade"),
-		Bank = k * RoadMath.getAdjustValue(openEnd, "Bank"),
+		Dir = RoadMath.normalizeDir(effectiveDir - stepDeg),
+		Grade = RoadMath.clampGrade(k * RoadMath.flipFactor(openEnd.Segment, "Grade") * RoadMath.getAdjustValue(openEnd, "Grade")),
+		Bank = RoadMath.clampBank(k * RoadMath.getAdjustValue(openEnd, "Bank")),
 	}
 end
 

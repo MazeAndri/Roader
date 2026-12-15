@@ -168,10 +168,10 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local edgeLine = roadHalfWidth - EDGE_INSET
 		-- Blue adjustments apply to the start end of the road (u = 0), red to the end
 		-- end (u = 1) — matching the colors of the snapping helper cubes.
-		local gradeStartSlope = math.tan(math.rad(attributes.AdjustBlueGrade or 0))
-		local gradeEndSlope = math.tan(math.rad(attributes.AdjustRedGrade or 0))
-		local bankStart = math.rad(attributes.AdjustBlueBank or 0)
-		local bankEnd = math.rad(attributes.AdjustRedBank or 0)
+		local gradeStartSlope = math.tan(math.rad(math.clamp(attributes.AdjustBlueGrade or 0, -80, 80)))
+		local gradeEndSlope = math.tan(math.rad(math.clamp(attributes.AdjustRedGrade or 0, -80, 80)))
+		local bankStart = math.rad(math.clamp(attributes.AdjustBlueBank or 0, -85, 85))
+		local bankEnd = math.rad(math.clamp(attributes.AdjustRedBank or 0, -85, 85))
 		local hasVerticality = size.Y / 2 >= 0.01
 			or gradeStartSlope ~= 0 or gradeEndSlope ~= 0
 			or bankStart ~= 0 or bankEnd ~= 0
@@ -301,14 +301,43 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local qa = 2 * (1 - (t0x * t1x + t0z * t1z))
 		local qb = 2 * (vx * (t0x + t1x) + vz * (t0z + t1z))
 		local qc = -(vx * vx + vz * vz)
-		local d = if qa >= 1e-9
-			then (-qb + math.sqrt(qb * qb - 4 * qa * qc)) / (2 * qa)
-			else -qc / math.max(qb, 1e-6)
-		local jx = (p0x + p1x + d * (t0x - t1x)) / 2
-		local jz = (p0z + p1z + d * (t0z - t1z)) / 2
-		-- tangent at the junction (unit by construction)
-		local jtx = (vx - d * (t0x + t1x)) / (2 * d)
-		local jtz = (vz - d * (t0z + t1z)) / (2 * d)
+		local jx, jz, jtx, jtz
+		if qa >= 1e-9 then
+			-- Gunakan Citardauq saat qb >= 0 agar tidak terjadi pembatalan numerik pada qa kecil
+			local disc = math.sqrt(math.max(qb * qb - 4 * qa * qc, 0))
+			local d = if qb >= 0
+				then (-2 * qc) / math.max(qb + disc, 1e-9)
+				else (-qb + disc) / (2 * qa)
+			jx = (p0x + p1x + d * (t0x - t1x)) / 2
+			jz = (p0z + p1z + d * (t0z - t1z)) / 2
+			jtx = (vx - d * (t0x + t1x)) / (2 * d)
+			jtz = (vz - d * (t0z + t1z)) / (2 * d)
+			local jtLen = math.sqrt(jtx * jtx + jtz * jtz)
+			if jtLen > 1e-9 then
+				jtx /= jtLen
+				jtz /= jtLen
+			else
+				jtx, jtz = t0x, t0z
+			end
+		else
+			-- Saat T0 == T1 (tangen sejajar), titik sambung biarc selalu di tengah chord dan
+			-- tangennya adalah refleksi T0 terhadap chord V — bebas singularitas meski V.T0 <= 0
+			-- (mis. kedua ujung diputar 90° pada jalan lurus tanpa sway).
+			jx = (p0x + p1x) / 2
+			jz = (p0z + p1z) / 2
+			local vLen2 = vx * vx + vz * vz
+			local dotVT = vx * t0x + vz * t0z
+			local k = if vLen2 > 1e-12 then (2 * dotVT) / vLen2 else 0
+			jtx = k * vx - t0x
+			jtz = k * vz - t0z
+			local jtLen = math.sqrt(jtx * jtx + jtz * jtz)
+			if jtLen > 1e-9 then
+				jtx /= jtLen
+				jtz /= jtLen
+			else
+				jtx, jtz = t0x, t0z
+			end
+		end
 
 		-- One half of the biarc: a circular arc (or a straight run when the tangent
 		-- already points down the chord) from P leaving along T, ending at Q.
@@ -344,7 +373,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 
 		local arc1 = makeArc(p0x, p0z, t0x, t0z, jx, jz)
 		local arc2 = makeArc(jx, jz, jtx, jtz, p1x, p1z)
-		local totalLen = arc1.len + arc2.len
+		local totalLen = math.max(arc1.len + arc2.len, 1e-4)
 
 		-- Cubic Hermite vertical profile: anchored exactly to the bounding box bottom at
 		-- the start and top at the end, with end slopes set by AdjustBlueGrade/AdjustRedGrade (the

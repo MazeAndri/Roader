@@ -195,7 +195,7 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so RoadHelper works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "2.4.1"
+local ROADER_GEN_VERSION = "2.4.2"
 
 -- Memastikan ProceduralModel memakai generator Roader v2.4 (3 zona marka Center/Side/Edge, Kanstin/Curb belang 2 warna, Trotoar Marker + Nat Beton, serta Road/Sidewalk Color & Material).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
@@ -598,13 +598,14 @@ local function createRoadSession(plugin: Plugin)
 			-- geometry is preserved through the flip.
 			local info = RoadMath.getSegmentInfo(model)
 			if info then
+				local axis: RoadMath.AdjustAxis = if info.Kind == "Curve" then "Grade" else "Dir"
 				local names = if info.Kind == "Curve"
 					then { "AdjustBlueGrade", "AdjustRedGrade" }
 					else { "AdjustBlueDir", "AdjustRedDir" }
 				for _, name in names do
 					local value = model:GetAttribute(name)
 					if typeof(value) == "number" and value ~= 0 then
-						model:SetAttribute(name, -value)
+						model:SetAttribute(name, RoadMath.normalizeAdjustValue(axis, -value))
 					end
 				end
 			end
@@ -638,18 +639,27 @@ local function createRoadSession(plugin: Plugin)
 		end
 	end
 
-	local function captureAdjust(ref: EndpointRef): { [RoadMath.AdjustAxis]: number }
+	-- Simpan/pulihkan sudut dalam bentuk nilai efektif (ruang dunia) agar tetap
+	-- akurat meskipun segmen mengalami Flip atau SwapEnds selama drag.
+	local function captureEffectiveAdjust(ref: EndpointRef): { [RoadMath.AdjustAxis]: number }
+		local endpoint = resolveEndpoint(ref)
 		local values = {}
 		for _, axis in ADJUST_AXES do
-			local value = ref.Model:GetAttribute(RoadMath.adjustAttributeName(ref.Id, axis))
-			values[axis] = if typeof(value) == "number" then value else 0
+			values[axis] = if endpoint then RoadMath.getEffectiveAdjustValue(endpoint, axis) else 0
 		end
 		return values
 	end
 
-	local function restoreAdjust(ref: EndpointRef, saved: { [RoadMath.AdjustAxis]: number })
-		for axis, value in saved do
-			setAdjustAttribute(ref.Model, ref.Id, axis :: RoadMath.AdjustAxis, value)
+	local function restoreEffectiveAdjust(ref: EndpointRef, saved: { [RoadMath.AdjustAxis]: number })
+		local endpoint = resolveEndpoint(ref)
+		if not endpoint or endpoint.Segment.Kind == "Intersection" then
+			return
+		end
+		for axis, effectiveValue in saved do
+			local typedAxis = axis :: RoadMath.AdjustAxis
+			local sign = RoadMath.adjustDeltaSign(endpoint, endpoint, typedAxis)
+			local raw = RoadMath.normalizeAdjustValue(typedAxis, sign * effectiveValue)
+			setAdjustAttribute(ref.Model, ref.Id, typedAxis, raw)
 		end
 	end
 
@@ -675,14 +685,14 @@ local function createRoadSession(plugin: Plugin)
 		n, d = n.Unit, d.Unit
 		local angle = math.deg(math.atan2(n:Cross(d):Dot(up), n:Dot(d)))
 		angle = math.round(angle * 100) / 100
-		setAdjustAttribute(ref.Model, ref.Id, "Dir", angle / RoadMath.flipFactor(info, "Dir"))
+		setAdjustAttribute(ref.Model, ref.Id, "Dir", RoadMath.normalizeDir(angle / RoadMath.flipFactor(info, "Dir")))
 		if mate.Segment.Kind == "Intersection" then
 			setAdjustAttribute(ref.Model, ref.Id, "Grade", 0)
 			setAdjustAttribute(ref.Model, ref.Id, "Bank", 0)
 		else
 			local matching = RoadMath.matchingAdjust(mate, ref.Id)
-			setAdjustAttribute(ref.Model, ref.Id, "Grade", matching.Grade / RoadMath.flipFactor(info, "Grade"))
-			setAdjustAttribute(ref.Model, ref.Id, "Bank", matching.Bank)
+			setAdjustAttribute(ref.Model, ref.Id, "Grade", RoadMath.clampGrade(matching.Grade / RoadMath.flipFactor(info, "Grade")))
+			setAdjustAttribute(ref.Model, ref.Id, "Bank", RoadMath.clampBank(matching.Bank))
 		end
 	end
 
@@ -734,6 +744,7 @@ local function createRoadSession(plugin: Plugin)
 	-- intersection's other connected roads follow its exits.
 	local moveTargets: { EndpointRef } = {}
 	local moveOriginalAdjust: { [RoadMath.AdjustAxis]: number }? = nil
+	local moveWasSnapped = false
 	local moveIntersection: {
 		Model: Model,
 		StartPivot: CFrame,
@@ -744,6 +755,7 @@ local function createRoadSession(plugin: Plugin)
 	local function startMove()
 		moveTargets = {}
 		moveOriginalAdjust = nil
+		moveWasSnapped = false
 		moveIntersection = nil
 		local selected = getSelectedEndpoint()
 		if not selected then
@@ -751,7 +763,7 @@ local function createRoadSession(plugin: Plugin)
 		end
 		table.insert(moveTargets, { Model = selected.Segment.Model, Id = selected.Id })
 		if selected.Segment.Kind ~= "Intersection" then
-			moveOriginalAdjust = captureAdjust(moveTargets[1])
+			moveOriginalAdjust = captureEffectiveAdjust(moveTargets[1])
 		end
 		local partner = getPartnerEndpoint()
 		if partner and partner.Segment.Kind == "Intersection" then
@@ -827,8 +839,12 @@ local function createRoadSession(plugin: Plugin)
 		if dragged and moveOriginalAdjust and not moveIntersection then
 			if snapMate then
 				alignEndFaceToMate(dragged, snapMate)
-			else
-				restoreAdjust(dragged, moveOriginalAdjust)
+				moveWasSnapped = true
+			elseif moveWasSnapped then
+				-- Hanya pulihkan sudut awal saat lepas dari snap agar kompensasi
+				-- Flip / SwapEnds dari applySolution tidak tertimpa saat drag normal.
+				restoreEffectiveAdjust(dragged, moveOriginalAdjust)
+				moveWasSnapped = false
 			end
 		end
 		changeSignal:Fire()
@@ -837,6 +853,7 @@ local function createRoadSession(plugin: Plugin)
 	local function endMove()
 		moveTargets = {}
 		moveOriginalAdjust = nil
+		moveWasSnapped = false
 		moveIntersection = nil
 		finishRecording()
 		gestureActive = false
@@ -858,7 +875,8 @@ local function createRoadSession(plugin: Plugin)
 		local startValues = {}
 		for _, axis in ADJUST_AXES do
 			signs[axis] = RoadMath.adjustDeltaSign(selected, endpoint, axis)
-			startValues[axis] = RoadMath.getAdjustValue(endpoint, axis)
+			-- Normalisasi nilai awal agar jalan lama dengan sudut >360° (mis. 810°) langsung bersih
+			startValues[axis] = RoadMath.normalizeAdjustValue(axis, RoadMath.getAdjustValue(endpoint, axis))
 		end
 		return {
 			Ref = { Model = endpoint.Segment.Model, Id = endpoint.Id },
@@ -873,10 +891,12 @@ local function createRoadSession(plugin: Plugin)
 		if not selected then
 			return
 		end
+		ensureRoaderGenerator(selected.Segment.Model, selected.Segment.Kind)
 		table.insert(rotateTargets, captureRotateTarget(selected, selected))
 		local partner = getPartnerEndpoint()
 		-- Intersections have no adjust angles to keep in sync
 		if partner and partner.Segment.Kind ~= "Intersection" then
+			ensureRoaderGenerator(partner.Segment.Model, partner.Segment.Kind)
 			table.insert(rotateTargets, captureRotateTarget(selected, partner))
 		end
 		gestureActive = true
@@ -884,11 +904,19 @@ local function createRoadSession(plugin: Plugin)
 	end
 
 	local function applyRotate(axis: RoadMath.AdjustAxis, deltaDegrees: number)
+		local appliedDelta = deltaDegrees
+		-- Untuk Grade/Bank yang memiliki batas clamp, sinkronkan delta kedua ujung sambungan
+		-- mengikuti clamp ujung utama agar sambungan tidak terbuka saat mentok batas.
+		if axis ~= "Dir" and #rotateTargets > 0 then
+			local primary = rotateTargets[1]
+			local rawPrimary = primary.StartValues[axis] + primary.Signs[axis] * deltaDegrees
+			local clampedPrimary = RoadMath.normalizeAdjustValue(axis, rawPrimary)
+			appliedDelta = (clampedPrimary - primary.StartValues[axis]) * primary.Signs[axis]
+		end
 		for _, target in rotateTargets do
 			local name = RoadMath.adjustAttributeName(target.Ref.Id, axis)
-			local newValue = target.StartValues[axis] + target.Signs[axis] * deltaDegrees
-			-- Keep the stored angles tidy
-			newValue = math.round(newValue * 1000) / 1000
+			local newValue = target.StartValues[axis] + target.Signs[axis] * appliedDelta
+			newValue = RoadMath.normalizeAdjustValue(axis, newValue)
 			local ok, err = pcall(function()
 				target.Ref.Model:SetAttribute(name, newValue)
 			end)
@@ -1077,6 +1105,7 @@ local function createRoadSession(plugin: Plugin)
 	local addDragRef: EndpointRef? = nil
 	local addSourceRef: EndpointRef? = nil
 	local addDragOriginalAdjust: { [RoadMath.AdjustAxis]: number }? = nil
+	local addDragWasSnapped = false
 	local addBeforeSelection: SelectionSnapshot = nil
 	-- Intersection adds can't resize on drag; the whole intersection (and the
 	-- source road's end with it) moves instead
@@ -1119,7 +1148,8 @@ local function createRoadSession(plugin: Plugin)
 			return nil
 		end
 		addDragRef = { Model = newModel, Id = farId }
-		addDragOriginalAdjust = captureAdjust(addDragRef :: any)
+		addDragOriginalAdjust = captureEffectiveAdjust(addDragRef :: any)
+		addDragWasSnapped = false
 		addSourceRef = { Model = selected.Segment.Model, Id = selected.Id }
 		selectedRef = addDragRef
 		changeSignal:Fire()
@@ -1168,8 +1198,10 @@ local function createRoadSession(plugin: Plugin)
 		if addDragOriginalAdjust then
 			if snapMate then
 				alignEndFaceToMate(ref, snapMate)
-			else
-				restoreAdjust(ref, addDragOriginalAdjust)
+				addDragWasSnapped = true
+			elseif addDragWasSnapped then
+				restoreEffectiveAdjust(ref, addDragOriginalAdjust)
+				addDragWasSnapped = false
 			end
 		end
 		changeSignal:Fire()
@@ -1179,6 +1211,7 @@ local function createRoadSession(plugin: Plugin)
 		addDragRef = nil
 		addSourceRef = nil
 		addDragOriginalAdjust = nil
+		addDragWasSnapped = false
 		intersectionAdd = nil
 		if activeRecordingName then
 			pushSelectionHistory(activeRecordingName, addBeforeSelection, snapshotSelection())
@@ -1784,9 +1817,9 @@ local function createRoadSession(plugin: Plugin)
 			SegmentKind = selected.Segment.Kind,
 			EndpointId = selected.Id,
 			OtherSegmentKind = if partner then partner.Segment.Kind else nil,
-			Dir = RoadMath.getAdjustValue(selected, "Dir"),
-			Grade = RoadMath.getAdjustValue(selected, "Grade"),
-			Bank = RoadMath.getAdjustValue(selected, "Bank"),
+			Dir = RoadMath.getEffectiveAdjustValue(selected, "Dir"),
+			Grade = RoadMath.getEffectiveAdjustValue(selected, "Grade"),
+			Bank = RoadMath.getEffectiveAdjustValue(selected, "Bank"),
 			Blend = m:GetAttribute("Blend") == true,
 			HaveLaneMarkings = m:GetAttribute("HaveLaneMarkings") ~= false,
 			TextureLaneMarkings = m:GetAttribute("TextureLaneMarkings") == true,
@@ -2010,28 +2043,41 @@ local function createRoadSession(plugin: Plugin)
 		changeSignal:Fire()
 	end
 
-	-- Set an absolute Adjust value on the selected end (from the UI), applying
-	-- the equivalent delta to the mated partner end to keep the joint sealed.
-	function session.SetAdjustValue(axis: RoadMath.AdjustAxis, value: number)
+	-- Set an absolute effective Adjust value on the selected end (from the UI),
+	-- applying the equivalent world delta to the mated partner end to keep the joint sealed.
+	function session.SetAdjustValue(axis: RoadMath.AdjustAxis, value: number): number
 		local selected = getSelectedEndpoint()
-		if not selected then
-			return
+		if not selected or selected.Segment.Kind == "Intersection" then
+			return value
 		end
-		local delta = value - RoadMath.getAdjustValue(selected, axis)
+		local normalizedValue = RoadMath.normalizeAdjustValue(axis, value)
+		local selectedSign = RoadMath.adjustDeltaSign(selected, selected, axis)
+		local oldEffective = RoadMath.getEffectiveAdjustValue(selected, axis)
+		-- Hitung delta di ruang dunia agar ujung terpilih dan partner berputar serentak
+		-- tanpa bug pembalikan tanda (2*old - value) saat Flip=true atau ujung Blue.
+		local worldDelta = normalizedValue - oldEffective
+		if axis == "Dir" then
+			worldDelta = RoadMath.normalizeDir(worldDelta)
+		end
+
 		beginRecording("Set Angle")
-		local function applyTo(endpoint: RoadMath.Endpoint)
-			local sign = RoadMath.adjustDeltaSign(selected, endpoint, axis)
-			local name = RoadMath.adjustAttributeName(endpoint.Id, axis)
-			endpoint.Segment.Model:SetAttribute(name, RoadMath.getAdjustValue(endpoint, axis) + sign * delta)
-		end
-		applyTo(selected)
+		ensureRoaderGenerator(selected.Segment.Model, selected.Segment.Kind)
+		local selectedAttr = RoadMath.normalizeAdjustValue(axis, selectedSign * normalizedValue)
+		selected.Segment.Model:SetAttribute(RoadMath.adjustAttributeName(selected.Id, axis), selectedAttr)
+
 		local partner = getPartnerEndpoint()
-		if partner then
-			applyTo(partner)
+		if partner and partner.Segment.Kind ~= "Intersection" then
+			ensureRoaderGenerator(partner.Segment.Model, partner.Segment.Kind)
+			local partnerSign = RoadMath.adjustDeltaSign(selected, partner, axis)
+			local partnerName = RoadMath.adjustAttributeName(partner.Id, axis)
+			local partnerRaw = RoadMath.normalizeAdjustValue(axis, RoadMath.getAdjustValue(partner, axis))
+			local partnerNew = RoadMath.normalizeAdjustValue(axis, partnerRaw + partnerSign * worldDelta)
+			partner.Segment.Model:SetAttribute(partnerName, partnerNew)
 		end
 		finishRecording()
 		updateDragger()
 		changeSignal:Fire()
+		return normalizedValue
 	end
 
 	session.AddInFrontOfCamera = addInFrontOfCamera
@@ -2163,7 +2209,8 @@ local function createRoadSession(plugin: Plugin)
 
 		-- Selaraskan Grade dengan kemiringan normal permukaan untuk segmen biasa
 		if selected.Segment.Kind ~= "Intersection" then
-			local lookFlat = Vector3.new(selected.WorldCFrame.LookVector.X, 0, selected.WorldCFrame.LookVector.Z)
+			local actualOut = RoadMath.actualOutwardDirection(selected)
+			local lookFlat = Vector3.new(actualOut.X, 0, actualOut.Z)
 			if lookFlat.Magnitude > 1e-3 then
 				local lUnit = lookFlat.Unit
 				local proj = lUnit - hit.Normal * lUnit:Dot(hit.Normal)

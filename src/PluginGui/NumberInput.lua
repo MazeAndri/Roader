@@ -17,7 +17,8 @@ local function InterpretValue(input: string): number?
 	local fragment, _err = loadstring("return " .. input)
 	if fragment then
 		local success, result = pcall(fragment)
-		if success and typeof(result) == "number" then
+		-- Tolak NaN dan tak hingga (mis. 0/0 atau 1/0) agar atribut geometri tidak korup
+		if success and typeof(result) == "number" and result == result and math.abs(result) < math.huge then
 			return result
 		end
 	end

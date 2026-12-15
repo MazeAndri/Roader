@@ -247,7 +247,7 @@ end
 
 local function ParametersPanel(props: {
 	SelectionState: createRoadSession.SelectionState,
-	SetAdjustValue: (axis: RoadMath.AdjustAxis, value: number) -> (),
+	SetAdjustValue: (axis: RoadMath.AdjustAxis, value: number) -> number?,
 	SetBlend: (value: boolean) -> (),
 	SetSegmentAttribute: (name: string, value: any) -> (),
 	LayoutOrder: number?,
@@ -296,8 +296,7 @@ local function ParametersPanel(props: {
 				Value = state.Dir,
 				Unit = "°",
 				ValueEntered = function(value: number): number?
-					props.SetAdjustValue("Dir", value)
-					return value
+					return props.SetAdjustValue("Dir", value)
 				end,
 			}),
 		}),
@@ -311,8 +310,7 @@ local function ParametersPanel(props: {
 				Value = state.Grade,
 				Unit = "°",
 				ValueEntered = function(value: number): number?
-					props.SetAdjustValue("Grade", value)
-					return value
+					return props.SetAdjustValue("Grade", value)
 				end,
 			}),
 		}),
@@ -326,8 +324,7 @@ local function ParametersPanel(props: {
 				Value = state.Bank,
 				Unit = "°",
 				ValueEntered = function(value: number): number?
-					props.SetAdjustValue("Bank", value)
-					return value
+					return props.SetAdjustValue("Bank", value)
 				end,
 			}),
 		}),
@@ -1525,7 +1522,7 @@ end
 local function RoadHelperGui(props: {
 	GuiState: PluginGuiTypes.PluginGuiMode,
 	SelectionState: createRoadSession.SelectionState,
-	SetAdjustValue: (axis: RoadMath.AdjustAxis, value: number) -> (),
+	SetAdjustValue: (axis: RoadMath.AdjustAxis, value: number) -> number?,
 	SetBlend: (value: boolean) -> (),
 	SetSegmentAttribute: (name: string, value: any) -> (),
 	SetLaneMarkings: (mode: string) -> (),
