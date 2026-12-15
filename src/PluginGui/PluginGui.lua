@@ -7,10 +7,12 @@ local React = require(Packages.React)
 
 local Colors = require("./Colors")
 local HelpGui = require("./HelpGui")
-local OperationButton = require("./OperationButton")
 local Types = require("./Types")
 
 local e = React.createElement
+
+local WINDOW_WIDTH = 268
+local HEADER_HEIGHT = 36
 
 local function createNextOrder()
 	local order = 0
@@ -28,89 +30,163 @@ local function SessionTopInfoRow(props: {
 	HandleAction: (string) -> (),
 })
 	local helpContext = HelpGui.use()
-	local stHoveredRef = React.useRef(0)
-	local stHovered, setStHovered = React.useState(false)
+	local dockHovered, setDockHovered = React.useState(false)
+	local helpHovered, setHelpHovered = React.useState(false)
+
+	local helpActive = helpContext.HaveHelp
+	local helpBg = if helpActive
+		then (if helpHovered then Colors.ACCENT_BLUE_HOVER else Colors.ACCENT_BLUE)
+		else (if helpHovered then Colors.SURFACE_BUTTON_HOVER else Colors.SURFACE_BUTTON)
+
 	return e("Frame", {
-		Size = UDim2.fromScale(1, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
+		Size = UDim2.new(1, 0, 0, HEADER_HEIGHT),
 		LayoutOrder = props.LayoutOrder,
-		BackgroundTransparency = 1,
+		BackgroundColor3 = Colors.SURFACE_HEADER,
+		BorderSizePixel = 0,
 	}, {
-		Padding = e("UIPadding", {
-			PaddingBottom = UDim.new(0, 0),
-			PaddingTop = UDim.new(0, 0),
-			PaddingLeft = UDim.new(0, 10),
-			PaddingRight = UDim.new(0, 4),
+		Corner = e("UICorner", {
+			CornerRadius = UDim.new(0, 10),
 		}),
-		ListLayout = e("UIListLayout", {
-			SortOrder = Enum.SortOrder.LayoutOrder,
-			FillDirection = Enum.FillDirection.Horizontal,
-			VerticalAlignment = Enum.VerticalAlignment.Center,
+		-- Tutup sudut bawah header agar rata dengan garis divider
+		BottomMask = e("Frame", {
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.fromScale(0, 1),
+			Size = UDim2.new(1, 0, 0, 10),
+			BackgroundColor3 = Colors.SURFACE_HEADER,
+			BorderSizePixel = 0,
+			ZIndex = 1,
 		}),
-		PopoutPanelButton = e("ImageButton", {
-			Size = UDim2.fromOffset(16, 16),
+		BottomDivider = e("Frame", {
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.fromScale(0, 1),
+			Size = UDim2.new(1, 0, 0, 1),
+			BackgroundColor3 = Colors.DIVIDER,
+			BorderSizePixel = 0,
+			ZIndex = 3,
+		}),
+		Row = e("Frame", {
+			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
-			Image = if props.Panelized
-				then "rbxassetid://138963813997953"
-				else "rbxassetid://86290965429311",
-			LayoutOrder = 0,
-			[React.Event.MouseButton1Click] = function()
-				props.HandleAction("togglePanelized")
-			end,
-		}),
-		DragText = not props.Panelized and e("TextLabel", {
-			AutomaticSize = Enum.AutomaticSize.X,
-			Size = UDim2.fromOffset(0, 26),
-			BackgroundTransparency = 1,
-			TextColor3 = Colors.WHITE,
-			Text = "::",
-			Font = Enum.Font.SourceSansBold,
-			TextSize = 32,
-			LayoutOrder = 1,
+			ZIndex = 2,
 		}, {
 			Padding = e("UIPadding", {
-				PaddingBottom = UDim.new(0, 4),
-				PaddingRight = UDim.new(0, 2),
-				PaddingLeft = UDim.new(0, 3),
+				PaddingLeft = UDim.new(0, 10),
+				PaddingRight = UDim.new(0, 8),
 			}),
-		}),
-		PluginNameLabel = e("TextLabel", {
-			Size = UDim2.fromOffset(0, 28),
-			BackgroundTransparency = 1,
-			TextColor3 = Colors.WHITE,
-			RichText = true,
-			Text = `<i>{props.Config.PluginName}</i>`,
-			Font = Enum.Font.SourceSansBold,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextScaled = true,
-			LayoutOrder = 3,
-		}, {
-			Flex = e("UIFlexItem", {
-				FlexMode = Enum.UIFlexMode.Grow,
+			ListLayout = e("UIListLayout", {
+				SortOrder = Enum.SortOrder.LayoutOrder,
+				FillDirection = Enum.FillDirection.Horizontal,
+				VerticalAlignment = Enum.VerticalAlignment.Center,
+				Padding = UDim.new(0, 6),
 			}),
-			Padding = e("UIPadding", {
-				PaddingRight = UDim.new(0, 3),
+			PopoutPanelButton = e("ImageButton", {
+				Size = UDim2.fromOffset(15, 15),
+				BackgroundTransparency = 1,
+				Image = if props.Panelized
+					then "rbxassetid://138963813997953"
+					else "rbxassetid://86290965429311",
+				ImageColor3 = if dockHovered then Colors.TEXT_PRIMARY else Colors.TEXT_MUTED,
+				LayoutOrder = 1,
+				[React.Event.MouseButton1Click] = function()
+					props.HandleAction("togglePanelized")
+				end,
+				[React.Event.MouseEnter] = function()
+					setDockHovered(true)
+				end,
+				[React.Event.MouseLeave] = function()
+					setDockHovered(false)
+				end,
 			}),
-		}),
-		HelpPart = props.ShowHelpToggle and e("Frame", {
-			Size = helpContext.HaveHelp and UDim2.fromOffset(70, 0) or UDim2.fromOffset(38, 0),
-			BackgroundTransparency = 1,
-			AutomaticSize = Enum.AutomaticSize.Y,
-			LayoutOrder = 4,
-		}, {
-			Padding = e("UIPadding", {
-				PaddingTop = UDim.new(0, 4),
+			DragGrip = not props.Panelized and e("TextLabel", {
+				AutomaticSize = Enum.AutomaticSize.X,
+				Size = UDim2.fromOffset(0, 20),
+				BackgroundTransparency = 1,
+				TextColor3 = Colors.BORDER_HOVER,
+				Text = "::",
+				Font = Enum.Font.GothamBold,
+				TextSize = 14,
+				LayoutOrder = 2,
 			}),
-			ToggleHelp = e(OperationButton, {
-				Text = helpContext.HaveHelp and "Hide Help" or "Help",
-				Color = Colors.ACTION_BLUE,
-				Height = 22,
-				OnClick = function()
+			TitleGroup = e("Frame", {
+				Size = UDim2.fromOffset(0, 24),
+				BackgroundTransparency = 1,
+				LayoutOrder = 3,
+			}, {
+				Flex = e("UIFlexItem", {
+					FlexMode = Enum.UIFlexMode.Grow,
+				}),
+				Layout = e("UIListLayout", {
+					FillDirection = Enum.FillDirection.Horizontal,
+					VerticalAlignment = Enum.VerticalAlignment.Center,
+					SortOrder = Enum.SortOrder.LayoutOrder,
+					Padding = UDim.new(0, 6),
+				}),
+				PluginNameLabel = e("TextLabel", {
+					Size = UDim2.fromOffset(0, 22),
+					AutomaticSize = Enum.AutomaticSize.X,
+					BackgroundTransparency = 1,
+					TextColor3 = Colors.TEXT_PRIMARY,
+					Text = props.Config.PluginName,
+					Font = Enum.Font.GothamBold,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextSize = 15,
+					LayoutOrder = 1,
+				}),
+				VersionPill = e("TextLabel", {
+					Size = UDim2.fromOffset(0, 16),
+					AutomaticSize = Enum.AutomaticSize.X,
+					BackgroundColor3 = Colors.SURFACE_WELL,
+					BorderSizePixel = 0,
+					TextColor3 = Colors.ACCENT_BLUE_HOVER,
+					Text = "v2.2",
+					Font = Enum.Font.GothamBold,
+					TextSize = 10,
+					LayoutOrder = 2,
+				}, {
+					Corner = e("UICorner", {
+						CornerRadius = UDim.new(0, 4),
+					}),
+					Stroke = e("UIStroke", {
+						Color = Colors.BORDER_SUBTLE,
+						Thickness = 1,
+						ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+					}),
+					Padding = e("UIPadding", {
+						PaddingLeft = UDim.new(0, 5),
+						PaddingRight = UDim.new(0, 5),
+					}),
+				}),
+			}),
+			HelpButton = props.ShowHelpToggle and e("TextButton", {
+				Size = UDim2.fromOffset(44, 22),
+				BackgroundColor3 = helpBg,
+				BorderSizePixel = 0,
+				TextColor3 = if helpActive then Colors.TEXT_PRIMARY else Colors.TEXT_SECONDARY,
+				Text = "Help",
+				Font = Enum.Font.GothamBold,
+				TextSize = 11,
+				AutoButtonColor = false,
+				LayoutOrder = 4,
+				[React.Event.MouseButton1Click] = function()
 					helpContext.SetHaveHelp(not helpContext.HaveHelp)
 				end,
-				Disabled = false,
+				[React.Event.MouseEnter] = function()
+					setHelpHovered(true)
+				end,
+				[React.Event.MouseLeave] = function()
+					setHelpHovered(false)
+				end,
+			}, {
+				Corner = e("UICorner", {
+					CornerRadius = UDim.new(0, 5),
+				}),
+				Stroke = not helpActive and e("UIStroke", {
+					Color = Colors.BORDER_INPUT,
+					Thickness = 1,
+					ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+				}),
 			}),
-		})
+		}),
 	})
 end
 
@@ -152,7 +228,7 @@ local function getMainWindowSize(context: Instance): Vector2
 		return Vector2.new(mainWindow.AbsoluteSize.X, mainWindow.AbsoluteSize.Y)
 	else
 		warn("Something weird happened, missing main window")
-		return Vector2.new(240, 400)
+		return Vector2.new(WINDOW_WIDTH, 400)
 	end
 end
 
@@ -166,7 +242,6 @@ local function createBeginDragFunction(settings: Types.PluginGuiSettings, update
 		local viewSize = getViewSize()
 		local windowSize = getMainWindowSize(instance)
 
-		-- In screen space
 		local startWindowPositionScreenSpace =
 			settings.WindowAnchor * viewSize
 			+ settings.WindowPosition
@@ -193,16 +268,20 @@ end
 local function SessionView(props: {
 	State: Types.PluginGuiState,
 	Config: Types.PluginGuiConfig,
+	ExtraRightPadding: number?,
 	OnSizeChanged: (Vector2) -> ()?,
-	children: {[string]: React.ReactNode}?,
+	children: { [string]: React.ReactNode }?,
 }): React.ReactNode
 	local state = props.State
 	local nextOrder = createNextOrder()
 
-	local childrenPlusListLayout: {[string]: React.ReactNode} = table.clone(assert(props.children))
+	local childrenPlusListLayout: { [string]: React.ReactNode } = table.clone(assert(props.children))
 	childrenPlusListLayout.ListLayout = e("UIListLayout", {
 		SortOrder = Enum.SortOrder.LayoutOrder,
+		Padding = UDim.new(0, 7),
 	})
+
+	local rightPad = 8 + (props.ExtraRightPadding or 0)
 
 	return e("Frame", {
 		Size = UDim2.new(1, 0, 0, 0),
@@ -214,15 +293,8 @@ local function SessionView(props: {
 			end
 		end,
 	}, {
-		Corner = e("UICorner", {
-			CornerRadius = UDim.new(0, 8),
-		}),
 		ListLayout = e("UIListLayout", {
 			SortOrder = Enum.SortOrder.LayoutOrder,
-		}),
-		-- Don't let things feel crowded at the bottom of the scrolling panel
-		Padding = state.Panelized and e("UIPadding", {
-			PaddingBottom = UDim.new(0, 40),
 		}),
 		TopInfoRow = state.Panelized and e(SessionTopInfoRow, {
 			LayoutOrder = nextOrder(),
@@ -231,12 +303,24 @@ local function SessionView(props: {
 			Config = props.Config,
 			HandleAction = state.HandleAction,
 		}),
-		Content = e("Frame", {
+		ContentWrapper = e("Frame", {
 			Size = UDim2.new(1, 0, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
 			LayoutOrder = nextOrder(),
-		}, childrenPlusListLayout),
+		}, {
+			Padding = e("UIPadding", {
+				PaddingTop = UDim.new(0, 8),
+				PaddingBottom = UDim.new(0, if state.Panelized then 28 else 8),
+				PaddingLeft = UDim.new(0, 8),
+				PaddingRight = UDim.new(0, rightPad),
+			}),
+			Content = e("Frame", {
+				Size = UDim2.new(1, 0, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				BackgroundTransparency = 1,
+			}, childrenPlusListLayout),
+		}),
 	})
 end
 
@@ -245,24 +329,29 @@ local function EmptySessionView(props: {
 	Config: Types.PluginGuiConfig,
 })
 	local state = props.State
-	local beginDrag = if not state.Panelized then
-		createBeginDragFunction(state.Settings, state.UpdatedSettings)
+	local beginDrag = if not state.Panelized
+		then createBeginDragFunction(state.Settings, state.UpdatedSettings)
 		else nil
 
 	return e("ImageButton", {
 		Image = "",
 		AutoButtonColor = false,
-		Size = UDim2.new(0, 240, 0, 0),
+		Size = if state.Panelized then UDim2.new(1, 0, 0, 0) else UDim2.new(0, WINDOW_WIDTH, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+		BackgroundColor3 = Colors.SURFACE_BG,
+		BorderSizePixel = 0,
 		[React.Event.InputBegan] = beginDrag,
 	}, {
 		Corner = e("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 10),
+		}),
+		Stroke = e("UIStroke", {
+			Color = Colors.BORDER_WINDOW,
+			Thickness = 1,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		}),
 		ListLayout = e("UIListLayout", {
 			SortOrder = Enum.SortOrder.LayoutOrder,
-			Padding = UDim.new(0, 0),
 		}),
 		TopInfoRow = e(SessionTopInfoRow, {
 			LayoutOrder = 1,
@@ -272,29 +361,30 @@ local function EmptySessionView(props: {
 			Config = props.Config,
 		}),
 		InfoLabel = e("TextLabel", {
-			Size = UDim2.new(1, 0, 0, 120),
+			Size = UDim2.new(1, 0, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
-			TextColor3 = Color3.fromRGB(255, 255, 255),
+			TextColor3 = Colors.TEXT_SECONDARY,
 			Text = props.Config.PendingText,
 			TextWrapped = true,
 			TextXAlignment = Enum.TextXAlignment.Left,
-			Font = Enum.Font.SourceSans,
-			TextSize = 20,
+			Font = Enum.Font.Gotham,
+			TextSize = 13,
+			LineHeight = 1.25,
 			LayoutOrder = 2,
 		}, {
 			Padding = e("UIPadding", {
-				PaddingBottom = UDim.new(0, 10),
-				PaddingTop = UDim.new(0, 5),
-				PaddingLeft = UDim.new(0, 10),
-				PaddingRight = UDim.new(0, 10),
+				PaddingBottom = UDim.new(0, 14),
+				PaddingTop = UDim.new(0, 12),
+				PaddingLeft = UDim.new(0, 12),
+				PaddingRight = UDim.new(0, 12),
 			}),
 		}),
 	})
 end
 
 local function createBeginResizeFunction(settings: Types.PluginGuiSettings, updatedSettings: () -> ())
-	return function(instance, x, y)
+	return function(_instance, _x, _y)
 		local startMouseLocation = UserInputService:GetMouseLocation()
 		local startWindowSizeDelta = settings.WindowHeightDelta
 		local startWindowPosition = settings.WindowPosition
@@ -308,7 +398,6 @@ local function createBeginResizeFunction(settings: Types.PluginGuiSettings, upda
 					previousDelta = delta
 					settings.WindowHeightDelta = math.min(0, startWindowSizeDelta + delta.Y)
 					if settings.WindowAnchor.Y == 1 then
-						-- If anchored to bottom, need to move position up as we grow
 						settings.WindowPosition = startWindowPosition + Vector2.new(0, delta.Y)
 					end
 					updatedSettings()
@@ -322,12 +411,13 @@ end
 local function ScrollableSessionView(props: {
 	State: Types.PluginGuiState,
 	Config: Types.PluginGuiConfig,
-	children: {[string]: React.ReactNode}?,
+	children: { [string]: React.ReactNode }?,
 }): React.ReactNode
 	local state = props.State
 	local dragFunction = createBeginDragFunction(state.Settings, state.UpdatedSettings)
-	local currentDisplaySize, setCurrentDisplaySize = React.useState(300)
+	local currentDisplaySize, setCurrentDisplaySize = React.useState(320)
 	local viewportHeight, setViewportHeight = React.useState(getViewSize().Y)
+	local gripHovered, setGripHovered = React.useState(false)
 
 	React.useEffect(function()
 		local camCn: RBXScriptConnection? = nil
@@ -354,22 +444,30 @@ local function ScrollableSessionView(props: {
 		end
 	end, {})
 
-	local HEADER_SIZE_EXTRA = 28
-	-- Batasi tinggi floating panel agar tidak pernah terpotong di bagian bawah viewport laptop (768p+)
-	local topMargin = math.max(24, math.abs(state.Settings.WindowPosition.Y) + 18)
-	local maxAllowedHeight = math.max(220, viewportHeight - topMargin)
-	local desiredHeight = math.max(180, currentDisplaySize + state.Settings.WindowHeightDelta)
+	-- Batasi tinggi floating panel agar selalu masuk viewport laptop (768p+) tanpa memotong tombol bawah
+	local topMargin = math.max(28, math.abs(state.Settings.WindowPosition.Y) + 20)
+	local maxAllowedHeight = math.max(240, viewportHeight - topMargin)
+	local desiredHeight = math.max(200, currentDisplaySize + state.Settings.WindowHeightDelta)
 	local finalHeight = math.min(desiredHeight, maxAllowedHeight)
 	local needsScroll = currentDisplaySize > finalHeight + 2
 
 	return e("ImageButton", {
 		Size = UDim2.new(1, 0, 0, finalHeight),
 		BackgroundTransparency = 0,
-		BackgroundColor3 = Colors.BLACK,
+		BackgroundColor3 = Colors.SURFACE_BG,
+		BorderSizePixel = 0,
 		AutoButtonColor = false,
 		Image = "",
 		[React.Event.InputBegan] = dragFunction,
 	}, {
+		Corner = e("UICorner", {
+			CornerRadius = UDim.new(0, 10),
+		}),
+		Stroke = e("UIStroke", {
+			Color = Colors.BORDER_WINDOW,
+			Thickness = 1,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		}),
 		OrderedLayer = e("Frame", {
 			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
@@ -391,9 +489,9 @@ local function ScrollableSessionView(props: {
 				BackgroundTransparency = 1,
 				AutomaticCanvasSize = Enum.AutomaticSize.Y,
 				ScrollingDirection = Enum.ScrollingDirection.Y,
-				ScrollBarThickness = if needsScroll then 5 else 0,
-				ScrollBarImageColor3 = Color3.fromRGB(160, 175, 200),
-				ScrollBarImageTransparency = 0.25,
+				ScrollBarThickness = if needsScroll then 4 else 0,
+				ScrollBarImageColor3 = Colors.BORDER_HOVER,
+				ScrollBarImageTransparency = 0.2,
 				LayoutOrder = 2,
 			}, {
 				Flex = e("UIFlexItem", {
@@ -402,47 +500,52 @@ local function ScrollableSessionView(props: {
 				Content = e(SessionView, {
 					Config = props.Config,
 					State = state,
+					ExtraRightPadding = if needsScroll then 5 else 0,
 					OnSizeChanged = function(newSize: Vector2)
-						setCurrentDisplaySize(newSize.Y + HEADER_SIZE_EXTRA)
+						setCurrentDisplaySize(newSize.Y + HEADER_HEIGHT + 2)
 					end,
 				}, props.children),
 			}),
 		}),
-		Corner = e("UICorner", {
-			CornerRadius = UDim.new(0, 8),
-		}),
 		ResizeWidget = e("TextButton", {
-			Size = UDim2.fromOffset(32, 10),
-			Position = UDim2.new(0.5, 0, 1, -3),
+			Size = UDim2.fromOffset(42, 10),
+			Position = UDim2.new(0.5, 0, 1, -2),
 			AnchorPoint = Vector2.new(0.5, 0),
 			BackgroundTransparency = 0,
 			BorderSizePixel = 0,
 			Text = "",
-			BackgroundColor3 = Colors.BLACK,
+			BackgroundColor3 = if gripHovered then Colors.SURFACE_CARD_HOVER else Colors.SURFACE_HEADER,
 			AutoButtonColor = false,
-			LayoutOrder = 3,
-			ZIndex = 2,
+			ZIndex = 3,
 			[React.Event.MouseButton1Down] = createBeginResizeFunction(
 				state.Settings,
 				state.UpdatedSettings
 			),
+			[React.Event.MouseEnter] = function()
+				setGripHovered(true)
+			end,
+			[React.Event.MouseLeave] = function()
+				setGripHovered(false)
+			end,
 		}, {
 			Corner = e("UICorner", {
-				CornerRadius = UDim.new(0, 4),
+				CornerRadius = UDim.new(0, 5),
 			}),
-			Line1 = e("Frame", {
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Size = UDim2.new(1, -8, 0, 1),
-				Position = UDim2.new(0.5, 0, 0.5, -1),
-				BackgroundColor3 = Colors.OFFWHITE,
-				BorderSizePixel = 0,
+			Stroke = e("UIStroke", {
+				Color = Colors.BORDER_WINDOW,
+				Thickness = 1,
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 			}),
-			Line2 = e("Frame", {
+			Bar = e("Frame", {
 				AnchorPoint = Vector2.new(0.5, 0.5),
-				Size = UDim2.new(1, -8, 0, 1),
-				Position = UDim2.new(0.5, 0, 0.5, 1),
-				BackgroundColor3 = Colors.OFFWHITE,
+				Size = UDim2.new(0, 18, 0, 2),
+				Position = UDim2.fromScale(0.5, 0.5),
+				BackgroundColor3 = if gripHovered then Colors.TEXT_PRIMARY else Colors.TEXT_MUTED,
 				BorderSizePixel = 0,
+			}, {
+				Corner = e("UICorner", {
+					CornerRadius = UDim.new(1, 0),
+				}),
 			}),
 		}),
 	})
@@ -451,20 +554,18 @@ end
 local function MainGuiViewport(props: {
 	State: Types.PluginGuiState,
 	Config: Types.PluginGuiConfig,
-	children: {[string]: React.ReactNode}?,
+	children: { [string]: React.ReactNode }?,
 })
 	local state = props.State
 	local settings = state.Settings
-
-	-- Ugly hack, need to make a special layer for the Tutorial to not interrupt
-	-- automatic sizing of the main SessionView
 	local showTutorial = not settings.DoneTutorial and settings.HaveHelp
 
 	return e("Frame", {
-		Size = UDim2.fromOffset(240, 0),
+		Size = UDim2.fromOffset(WINDOW_WIDTH, 0),
 		Position = UDim2.new(
 			settings.WindowAnchor.X, settings.WindowPosition.X,
-			settings.WindowAnchor.Y, settings.WindowPosition.Y),
+			settings.WindowAnchor.Y, settings.WindowPosition.Y
+		),
 		AnchorPoint = settings.WindowAnchor,
 		AutomaticSize = Enum.AutomaticSize.Y,
 		BackgroundTransparency = 1,
@@ -495,13 +596,14 @@ local function InactiveView(props: {
 	OnActivate: () -> (),
 	PluginName: string,
 })
+	local hovered, setHovered = React.useState(false)
 	return e("Frame", {
 		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = Colors.BLACK,
+		BackgroundColor3 = Colors.SURFACE_BG,
 		BorderSizePixel = 0,
 	}, {
 		CenteredContent = e("Frame", {
-			Size = UDim2.fromOffset(200, 0),
+			Size = UDim2.fromOffset(220, 0),
 			AutomaticSize = Enum.AutomaticSize.XY,
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromScale(0.5, 0.5),
@@ -513,28 +615,32 @@ local function InactiveView(props: {
 				SortOrder = Enum.SortOrder.LayoutOrder,
 				Padding = UDim.new(0, 10),
 			}),
-		}, {
 			Content = e("TextButton", {
-				LayoutOrder = 2,
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.fromScale(0.5, 0.5),
+				LayoutOrder = 1,
 				AutomaticSize = Enum.AutomaticSize.XY,
-				TextColor3 = Colors.WHITE,
-				BackgroundColor3 = Colors.ACTION_BLUE,
-				RichText = true,
-				Text = `<font size="26" face="SourceSans">Activate</font> <i>{props.PluginName}</i>`,
-				Font = Enum.Font.SourceSansBold,
-				TextSize = 26,
+				TextColor3 = Colors.TEXT_PRIMARY,
+				BackgroundColor3 = if hovered then Colors.ACCENT_BLUE_HOVER else Colors.ACCENT_BLUE,
+				BorderSizePixel = 0,
+				AutoButtonColor = false,
+				Text = "Activate " .. props.PluginName,
+				Font = Enum.Font.GothamBold,
+				TextSize = 15,
 				[React.Event.MouseButton1Click] = props.OnActivate,
+				[React.Event.MouseEnter] = function()
+					setHovered(true)
+				end,
+				[React.Event.MouseLeave] = function()
+					setHovered(false)
+				end,
 			}, {
 				Corner = e("UICorner", {
 					CornerRadius = UDim.new(0, 8),
 				}),
 				Padding = e("UIPadding", {
-					PaddingBottom = UDim.new(0, 8),
-					PaddingTop = UDim.new(0, 8),
-					PaddingLeft = UDim.new(0, 16),
-					PaddingRight = UDim.new(0, 16),
+					PaddingBottom = UDim.new(0, 10),
+					PaddingTop = UDim.new(0, 10),
+					PaddingLeft = UDim.new(0, 18),
+					PaddingRight = UDim.new(0, 18),
 				}),
 			}),
 		}),
@@ -544,7 +650,7 @@ end
 local function MainGuiPanelized(props: {
 	State: Types.PluginGuiState,
 	Config: Types.PluginGuiConfig,
-	children: {[string]: React.ReactNode}?,
+	children: { [string]: React.ReactNode }?,
 }): React.ReactNode
 	local state = props.State
 	if state.Mode == "inactive" then
@@ -559,14 +665,13 @@ local function MainGuiPanelized(props: {
 			Size = UDim2.fromScale(1, 1),
 			CanvasSize = UDim2.fromScale(1, 0),
 			BorderSizePixel = 0,
-			BackgroundColor3 = Colors.BLACK,
+			BackgroundColor3 = Colors.SURFACE_BG,
 			AutomaticCanvasSize = Enum.AutomaticSize.Y,
-			ScrollBarThickness = 0,
+			ScrollingDirection = Enum.ScrollingDirection.Y,
+			ScrollBarThickness = 4,
+			ScrollBarImageColor3 = Colors.BORDER_HOVER,
+			ScrollBarImageTransparency = 0.25,
 		}, {
-			Padding = e("UIPadding", {
-				PaddingBottom = UDim.new(0, 4),
-				PaddingTop = UDim.new(0, 4),
-			}),
 			Content = if state.Mode == "active"
 				then e(SessionView, {
 					Config = props.Config,
@@ -586,7 +691,7 @@ end
 local function PluginGui(props: {
 	State: Types.PluginGuiState,
 	Config: Types.PluginGuiConfig,
-	children: {[string]: React.ReactNode}?,
+	children: { [string]: React.ReactNode }?,
 })
 	local state = props.State
 	return e(HelpGui.Provider, {

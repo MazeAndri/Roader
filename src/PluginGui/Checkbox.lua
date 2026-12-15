@@ -7,76 +7,79 @@ local e = React.createElement
 
 local Colors = require("./Colors")
 
-local function AutoButtonColorDarken(c: Color3): Color3
-	return c:Lerp(Colors.BLACK, 0.3)
-end
+local ROW_HEIGHT = 24
+local TRACK_W = 34
+local TRACK_H = 18
+local KNOB_SIZE = 14
 
-local HEIGHT = 22
-
+-- Toggle switch modern (pill track + knob rata kanan) menggantikan kotak centang kasar.
 local function Checkbox(props: {
 	Label: string,
 	Checked: boolean,
 	Changed: (boolean) -> (),
 	LayoutOrder: number?,
 })
-	local labelHovered, setLabelHovered = React.useState(false)
-	local checkboxColor = if props.Checked then Colors.ACTION_BLUE else Colors.GREY
-	if labelHovered then
-		checkboxColor = AutoButtonColorDarken(checkboxColor)
-	end
+	local hovered, setHovered = React.useState(false)
 
-	return e("Frame", {
-		Size = UDim2.new(1, 0, 0, HEIGHT),
+	local trackColor = if props.Checked
+		then (if hovered then Colors.ACCENT_BLUE_HOVER else Colors.ACCENT_BLUE)
+		else (if hovered then Colors.SURFACE_CARD_HOVER else Colors.SURFACE_WELL)
+
+	local knobPos = if props.Checked
+		then UDim2.new(1, -(KNOB_SIZE + 2), 0.5, 0)
+		else UDim2.new(0, 2, 0.5, 0)
+
+	return e("TextButton", {
+		Size = UDim2.new(1, 0, 0, ROW_HEIGHT),
 		BackgroundTransparency = 1,
+		Text = "",
+		AutoButtonColor = false,
 		LayoutOrder = props.LayoutOrder,
+		[React.Event.MouseButton1Click] = function()
+			props.Changed(not props.Checked)
+		end,
+		[React.Event.MouseEnter] = function()
+			setHovered(true)
+		end,
+		[React.Event.MouseLeave] = function()
+			setHovered(false)
+		end,
 	}, {
-		ListLayout = e("UIListLayout", {
-			FillDirection = Enum.FillDirection.Horizontal,
-			HorizontalAlignment = Enum.HorizontalAlignment.Left,
-			SortOrder = Enum.SortOrder.LayoutOrder,
-			Padding = UDim.new(0, 6),
-		}),
-		Label = e("TextButton", {
-			Size = UDim2.new(0, 0, 0, HEIGHT),
-			AutomaticSize = Enum.AutomaticSize.X,
-			Text = props.Label,
-			TextColor3 = Colors.WHITE,
-			AutoButtonColor = false,
+		Label = e("TextLabel", {
+			Size = UDim2.new(1, -(TRACK_W + 8), 1, 0),
 			BackgroundTransparency = 1,
+			Text = props.Label,
+			TextColor3 = if hovered or props.Checked then Colors.TEXT_PRIMARY else Colors.TEXT_SECONDARY,
 			TextXAlignment = Enum.TextXAlignment.Left,
-			Font = Enum.Font.SourceSans,
-			TextSize = 18,
-			LayoutOrder = 1,
-			[React.Event.MouseButton1Click] = function()
-				props.Changed(not props.Checked)
-			end,
-			[React.Event.MouseEnter] = function()
-				setLabelHovered(true)
-			end,
-			[React.Event.MouseLeave] = function()
-				setLabelHovered(false)
-			end,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			Font = Enum.Font.GothamMedium,
+			TextSize = 12,
 		}),
-		CheckBox = e("TextButton", {
-			Size = UDim2.new(0, HEIGHT, 0, HEIGHT),
-			BackgroundColor3 = checkboxColor,
-			Text = if props.Checked then "✓" else "",
-			TextColor3 = Colors.WHITE,
-			Font = Enum.Font.SourceSansBold,
-			TextSize = 24,
-			LayoutOrder = 2,
-			[React.Event.MouseButton1Click] = function()
-				props.Changed(not props.Checked)
-			end,
+		Track = e("Frame", {
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, 0, 0.5, 0),
+			Size = UDim2.fromOffset(TRACK_W, TRACK_H),
+			BackgroundColor3 = trackColor,
+			BorderSizePixel = 0,
 		}, {
 			Corner = e("UICorner", {
-				CornerRadius = UDim.new(0, 4),
+				CornerRadius = UDim.new(1, 0),
 			}),
 			Stroke = not props.Checked and e("UIStroke", {
-				Color = Color3.fromRGB(136, 136, 136),
+				Color = if hovered then Colors.BORDER_HOVER else Colors.BORDER_INPUT,
 				Thickness = 1,
 				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-				BorderStrokePosition = Enum.BorderStrokePosition.Inner,
+			}),
+			Knob = e("Frame", {
+				AnchorPoint = Vector2.new(0, 0.5),
+				Position = knobPos,
+				Size = UDim2.fromOffset(KNOB_SIZE, KNOB_SIZE),
+				BackgroundColor3 = if props.Checked then Colors.TEXT_PRIMARY else Colors.TEXT_MUTED,
+				BorderSizePixel = 0,
+			}, {
+				Corner = e("UICorner", {
+					CornerRadius = UDim.new(1, 0),
+				}),
 			}),
 		}),
 	})

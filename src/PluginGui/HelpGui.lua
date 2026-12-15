@@ -4,14 +4,10 @@ local Packages = Plugin.Packages
 
 local React = require(Packages.React)
 
+local Colors = require("./Colors")
 local Types = require("./Types")
 
 local e = React.createElement
-
-local BLACK = Color3.fromRGB(0, 0, 0)
-local WHITE = Color3.fromRGB(255, 255, 255)
-local DARK_RED = Color3.new(0.705882, 0, 0)
-local _ACTION_BLUE = Color3.fromRGB(0, 60, 255)
 
 export type HelpContext = {
 	HelpMessage: {
@@ -31,12 +27,6 @@ function HelpGui.use(): HelpContext
 	return React.useContext(HelpContext)
 end
 
-type HelpMessageType = {
-	Source: Instance,
-	Help: React.ReactElement<any, any>,
-}
-
-
 function HelpGui.Provider(props: {
 	CurrentSettings: Types.PluginGuiSettings,
 	UpdatedSettings: () -> (),
@@ -55,7 +45,7 @@ function HelpGui.Provider(props: {
 					setHelpMessage({
 						Source = source,
 						Help = element,
-					} :: any) -- Can't type the useState correctly
+					} :: any)
 				end
 			end,
 			HaveHelp = props.CurrentSettings.HaveHelp,
@@ -69,7 +59,7 @@ function HelpGui.Provider(props: {
 		setHelpMessage,
 		props.CurrentSettings.HaveHelp,
 		props.UpdatedSettings,
-	} :: {any})
+	} :: { any })
 
 	return e(HelpContext.Provider, {
 		value = contextValue,
@@ -94,7 +84,7 @@ function HelpGui.WithHelpIcon(props: {
 			FillDirection = Enum.FillDirection.Horizontal,
 			VerticalAlignment = Enum.VerticalAlignment.Center,
 			SortOrder = Enum.SortOrder.LayoutOrder,
-			Padding = UDim.new(0, 4),
+			Padding = UDim.new(0, 5),
 		}),
 		Subject = e("Frame", {
 			Size = UDim2.fromScale(0, 0),
@@ -108,9 +98,9 @@ function HelpGui.WithHelpIcon(props: {
 			}),
 		}),
 		Help = helpContext.HaveHelp and e("ImageLabel", {
-			Size = UDim2.fromOffset(16, 16),
+			Size = UDim2.fromOffset(14, 14),
 			Image = "rbxassetid://10717855468",
-			ImageColor3 = if hovered then DARK_RED else WHITE,
+			ImageColor3 = if hovered then Colors.ACCENT_BLUE_HOVER else Colors.TEXT_MUTED,
 			BackgroundTransparency = 1,
 			LayoutOrder = 1,
 			[React.Event.MouseEnter] = function(instance)
@@ -134,62 +124,60 @@ HelpGui.BasicTooltip = React.memo(function(props: {
 	local hasText = props.HelpRichText ~= nil
 	local hasImage = props.HelpImage ~= nil
 
-	-- Text-only: use a simple TextLabel (original behavior)
+	-- Tooltip dokumentasi tenang dengan permukaan gelap & border biru-slate halus (bukan merah error)
 	if hasText and not hasImage then
 		return e("TextLabel", {
-			Size = UDim2.fromOffset(200, 0),
+			Size = UDim2.fromOffset(216, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
-			BackgroundColor3 = BLACK,
-			TextColor3 = WHITE,
+			BackgroundColor3 = Colors.SURFACE_HEADER,
+			TextColor3 = Colors.TEXT_PRIMARY,
 			RichText = true,
 			Text = props.HelpRichText,
 			TextWrapped = true,
 			TextXAlignment = Enum.TextXAlignment.Left,
-			Font = Enum.Font.SourceSans,
-			TextSize = 16,
+			Font = Enum.Font.Gotham,
+			TextSize = 12,
+			LineHeight = 1.2,
 			LayoutOrder = props.LayoutOrder,
 		}, {
 			Padding = e("UIPadding", {
-				PaddingBottom = UDim.new(0, 10),
-				PaddingTop = UDim.new(0, 10),
-				PaddingLeft = UDim.new(0, 12),
-				PaddingRight = UDim.new(0, 12),
+				PaddingBottom = UDim.new(0, 9),
+				PaddingTop = UDim.new(0, 9),
+				PaddingLeft = UDim.new(0, 11),
+				PaddingRight = UDim.new(0, 11),
 			}),
 			Corner = e("UICorner", {
-				CornerRadius = UDim.new(0, 8),
+				CornerRadius = UDim.new(0, 7),
 			}),
 			Stroke = e("UIStroke", {
-				Color = DARK_RED,
-				Thickness = 2,
+				Color = Colors.ACCENT_BLUE,
+				Thickness = 1,
 				ZIndex = 2,
-				BorderOffset = UDim.new(0, -6),
 				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 			}),
 		})
 	end
 
-	-- Image-only or text+image: use a Frame container
 	return e("Frame", {
-		Size = UDim2.fromOffset(200, 0),
+		Size = UDim2.fromOffset(216, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundColor3 = BLACK,
+		BackgroundColor3 = Colors.SURFACE_HEADER,
 		LayoutOrder = props.LayoutOrder,
 	}, {
 		Corner = e("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 7),
 		}),
 		Stroke = e("UIStroke", {
-			Color = DARK_RED,
-			Thickness = 2,
+			Color = Colors.ACCENT_BLUE,
+			Thickness = 1,
 			ZIndex = 2,
-			BorderOffset = UDim.new(0, -6),
 			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		}),
 		Padding = e("UIPadding", {
-			PaddingBottom = UDim.new(0, 10),
-			PaddingTop = UDim.new(0, 10),
-			PaddingLeft = UDim.new(0, 12),
-			PaddingRight = UDim.new(0, 12),
+			PaddingBottom = UDim.new(0, 9),
+			PaddingTop = UDim.new(0, 9),
+			PaddingLeft = UDim.new(0, 11),
+			PaddingRight = UDim.new(0, 11),
 		}),
 		Layout = e("UIListLayout", {
 			SortOrder = Enum.SortOrder.LayoutOrder,
@@ -199,13 +187,14 @@ HelpGui.BasicTooltip = React.memo(function(props: {
 			Size = UDim2.fromScale(1, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
-			TextColor3 = WHITE,
+			TextColor3 = Colors.TEXT_PRIMARY,
 			RichText = true,
 			Text = props.HelpRichText,
 			TextWrapped = true,
 			TextXAlignment = Enum.TextXAlignment.Left,
-			Font = Enum.Font.SourceSans,
-			TextSize = 16,
+			Font = Enum.Font.Gotham,
+			TextSize = 12,
+			LineHeight = 1.2,
 			LayoutOrder = 1,
 		}),
 		Image = hasImage and e("ImageLabel", {
@@ -225,10 +214,7 @@ function HelpGui.HelpDisplay(props: {
 	local helpContext = HelpGui.use()
 	local frameRef = React.useRef(nil)
 
-	local X_PLACEMENT = 0.75
-
-	-- Find offset if there's a message to display
-	local xOffset = if props.Panelized then 0.2 else X_PLACEMENT
+	local xOffset = if props.Panelized then 0.12 else 1.04
 	local offset = UDim2.new(xOffset, 0, 0, 0)
 	if frameRef.current and helpContext.HelpMessage then
 		assert(helpContext.HelpMessage.Source:IsA("GuiObject"))
@@ -236,13 +222,10 @@ function HelpGui.HelpDisplay(props: {
 		offset = UDim2.new(xOffset, 0, 0, offsetY)
 	end
 
-	-- TODO: Possibly display tooltip in a better place if the user has the popup
-	-- near the left of the viewport.
-
 	return e("Frame", {
 		Size = UDim2.fromScale(1, 0),
 		BackgroundTransparency = 1,
-		ZIndex = 3, -- hardcode ZIndex here, hack
+		ZIndex = 4,
 		ref = frameRef,
 	}, {
 		HelpContent = helpContext.HelpMessage and e("Frame", {

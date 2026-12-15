@@ -27,7 +27,7 @@ local function createNextOrder(): () -> number
 	end
 end
 
-local function TutorialStub(props: PluginGuiTypes.TutorialElementProps)
+local function TutorialStub(_props: PluginGuiTypes.TutorialElementProps)
 	return nil :: any
 end
 
@@ -37,44 +37,176 @@ local ROADHELPER_CONFIG: PluginGuiTypes.PluginGuiConfig = {
 	TutorialElement = TutorialStub :: any,
 }
 
-local function describeStatus(state: createRoadSession.SelectionState): string
+-- Sub-label kecil tenang untuk memberi nama jelas pada baris segmented control
+local function FieldSubLabel(props: { Text: string, LayoutOrder: number? })
+	return e("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 14),
+		BackgroundTransparency = 1,
+		TextColor3 = Colors.TEXT_MUTED,
+		Text = props.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 11,
+		LayoutOrder = props.LayoutOrder,
+	})
+end
+
+-- Wadah track gelap untuk bar chip segmented (rapi & tidak mencolok)
+local function SegmentedTrack(props: {
+	Children: { [string]: any },
+})
+	local content: { [string]: any } = {
+		ListLayout = e("UIListLayout", {
+			FillDirection = Enum.FillDirection.Horizontal,
+			HorizontalAlignment = Enum.HorizontalAlignment.Left,
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Padding = UDim.new(0, 2),
+		}),
+		Padding = e("UIPadding", {
+			PaddingTop = UDim.new(0, 2),
+			PaddingBottom = UDim.new(0, 2),
+			PaddingLeft = UDim.new(0, 2),
+			PaddingRight = UDim.new(0, 2),
+		}),
+		Corner = e("UICorner", {
+			CornerRadius = UDim.new(0, 6),
+		}),
+		Stroke = e("UIStroke", {
+			Color = Colors.BORDER_SUBTLE,
+			Thickness = 1,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		}),
+	}
+	for k, v in props.Children do
+		content[k] = v
+	end
+
+	return e("Frame", {
+		Size = UDim2.new(1, 0, 0, 0),
+		BorderSizePixel = 0,
+		BackgroundColor3 = Colors.SURFACE_WELL,
+		AutomaticSize = Enum.AutomaticSize.Y,
+	}, content)
+end
+
+local function getStatusMeta(state: createRoadSession.SelectionState): (string, string, Color3, string?)
 	if state.Kind == "none" then
-		return "Click the end of a road segment to select that endpoint."
-	elseif (state :: any).SegmentKind == "Intersection" then
+		return "Ready", "Click any road endpoint to edit, or add a new segment below.", Colors.TEXT_MUTED, nil
+	end
+	local segKind = (state :: any).SegmentKind :: string
+	if segKind == "Intersection" then
 		if state.Kind == "open" then
-			return "<b>Intersection exit selected.</b>"
-				.. "\nDrag a cone to extend this exit; the central handles move the whole intersection."
+			return "Intersection Exit", "Drag a cone to extend, or move center handles.", Colors.ACCENT_AMBER, "Junction"
 		else
-			return "<b>Connected intersection exit selected.</b>"
+			return "Connected Exit", "Linked to an adjoining road segment.", Colors.ACCENT_GREEN, "Junction"
 		end
 	elseif state.Kind == "open" then
-		return "<b>Open endpoint selected.</b>"
-			.. "\nDrag the handles to move it, the rings to adjust its angles, or drag one of the cones to extend the road with a new segment."
+		return "Open Endpoint", "Drag arrows to move, rings to angle, cones to extend.", Colors.ACCENT_BLUE_HOVER, segKind
 	else
-		return "<b>Joint selected.</b>"
-			.. "\nDrag the handles to move the joint, or the rings to adjust its angles. Both segments follow."
+		return "Connected Joint", "Move or rotate this joint — both segments follow.", Colors.ACCENT_GREEN, segKind
 	end
 end
 
+-- Status bar ringkas modern menggantikan kotak teks panjang sebelumnya
 local function StatusPanel(props: {
 	SelectionState: createRoadSession.SelectionState,
 	LayoutOrder: number?,
 })
-	return e(SubPanel, {
-		Title = "Status",
+	local title, hint, dotColor, badge = getStatusMeta(props.SelectionState)
+	return e("Frame", {
+		Size = UDim2.fromScale(1, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = Colors.SURFACE_CARD,
+		BorderSizePixel = 0,
 		LayoutOrder = props.LayoutOrder,
 	}, {
-		Status = e("TextLabel", {
+		Corner = e("UICorner", {
+			CornerRadius = UDim.new(0, 7),
+		}),
+		Stroke = e("UIStroke", {
+			Color = Colors.BORDER_SUBTLE,
+			Thickness = 1,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		}),
+		Padding = e("UIPadding", {
+			PaddingTop = UDim.new(0, 8),
+			PaddingBottom = UDim.new(0, 8),
+			PaddingLeft = UDim.new(0, 10),
+			PaddingRight = UDim.new(0, 10),
+		}),
+		Layout = e("UIListLayout", {
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Padding = UDim.new(0, 4),
+		}),
+		TopRow = e("Frame", {
+			Size = UDim2.new(1, 0, 0, 16),
+			BackgroundTransparency = 1,
+			LayoutOrder = 1,
+		}, {
+			RowLayout = e("UIListLayout", {
+				FillDirection = Enum.FillDirection.Horizontal,
+				VerticalAlignment = Enum.VerticalAlignment.Center,
+				SortOrder = Enum.SortOrder.LayoutOrder,
+				Padding = UDim.new(0, 7),
+			}),
+			Dot = e("Frame", {
+				Size = UDim2.fromOffset(8, 8),
+				BackgroundColor3 = dotColor,
+				BorderSizePixel = 0,
+				LayoutOrder = 1,
+			}, {
+				Corner = e("UICorner", {
+					CornerRadius = UDim.new(1, 0),
+				}),
+			}),
+			Title = e("TextLabel", {
+				Size = UDim2.new(0, 0, 1, 0),
+				BackgroundTransparency = 1,
+				TextColor3 = Colors.TEXT_PRIMARY,
+				Text = title,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				Font = Enum.Font.GothamBold,
+				TextSize = 12,
+				LayoutOrder = 2,
+			}, {
+				Flex = e("UIFlexItem", {
+					FlexMode = Enum.UIFlexMode.Grow,
+				}),
+			}),
+			KindTag = if badge
+				then e("TextLabel", {
+					Size = UDim2.fromOffset(0, 16),
+					AutomaticSize = Enum.AutomaticSize.X,
+					BackgroundColor3 = Colors.SURFACE_WELL,
+					BorderSizePixel = 0,
+					TextColor3 = Colors.TEXT_MUTED,
+					Text = badge,
+					Font = Enum.Font.GothamBold,
+					TextSize = 10,
+					LayoutOrder = 3,
+				}, {
+					Corner = e("UICorner", {
+						CornerRadius = UDim.new(0, 4),
+					}),
+					Padding = e("UIPadding", {
+						PaddingLeft = UDim.new(0, 6),
+						PaddingRight = UDim.new(0, 6),
+					}),
+				})
+				else nil,
+		}),
+		Hint = e("TextLabel", {
 			Size = UDim2.new(1, 0, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
-			TextColor3 = Colors.WHITE,
-			RichText = true,
-			Text = describeStatus(props.SelectionState),
+			TextColor3 = Colors.TEXT_MUTED,
+			Text = hint,
 			TextWrapped = true,
 			TextXAlignment = Enum.TextXAlignment.Left,
-			Font = Enum.Font.SourceSans,
-			TextSize = 18,
+			Font = Enum.Font.Gotham,
+			TextSize = 11,
+			LineHeight = 1.2,
+			LayoutOrder = 2,
 		}),
 	})
 end
@@ -92,7 +224,7 @@ local function ParametersPanel(props: {
 	end
 	if (state :: any).SegmentKind == "Intersection" then
 		return e(SubPanel, {
-			Title = "Parameters (Attributes)",
+			Title = "Transform",
 			Padding = UDim.new(0, 6),
 			LayoutOrder = props.LayoutOrder,
 		}, {
@@ -116,7 +248,7 @@ local function ParametersPanel(props: {
 	end
 	local nextOrder = createNextOrder()
 	return e(SubPanel, {
-		Title = "Parameters (Attributes)",
+		Title = "Transform",
 		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
@@ -189,16 +321,7 @@ local function LaneMarkingsPanel(props: {
 	local isDashed = markingStyle == "Dashed"
 	local showDashControls = current ~= "None" and (isDashed or state.LaneCount >= 3)
 
-	local chips: { [string]: any } = {
-		ListLayout = e("UIListLayout", {
-			FillDirection = Enum.FillDirection.Horizontal,
-			HorizontalAlignment = Enum.HorizontalAlignment.Left,
-			SortOrder = Enum.SortOrder.LayoutOrder,
-		}),
-		Corner = e("UICorner", {
-			CornerRadius = UDim.new(0, 4),
-		}),
-	}
+	local chips: { [string]: any } = {}
 	for index, mode in LANE_MARKING_MODES do
 		chips[mode] = e(ChipForToggle, {
 			Text = mode,
@@ -210,16 +333,7 @@ local function LaneMarkingsPanel(props: {
 		})
 	end
 
-	local styleChips: { [string]: any } = {
-		ListLayout = e("UIListLayout", {
-			FillDirection = Enum.FillDirection.Horizontal,
-			HorizontalAlignment = Enum.HorizontalAlignment.Left,
-			SortOrder = Enum.SortOrder.LayoutOrder,
-		}),
-		Corner = e("UICorner", {
-			CornerRadius = UDim.new(0, 4),
-		}),
-	}
+	local styleChips: { [string]: any } = {}
 	for index, style in MARKING_STYLES do
 		styleChips[style] = e(ChipForToggle, {
 			Text = style,
@@ -243,26 +357,19 @@ local function LaneMarkingsPanel(props: {
 					.. "\n\u{2022} <b>Textured</b> applies weathered road paint texture on top of every solid or dashed marking.",
 			}),
 			LayoutOrder = 1,
-			Subject = e("Frame", {
-				Size = UDim2.new(1, 0, 0, 0),
-				BorderSizePixel = 0,
-				BackgroundColor3 = Colors.ACTION_BLUE,
-				AutomaticSize = Enum.AutomaticSize.Y,
-			}, chips),
+			Subject = e(SegmentedTrack, { Children = chips }),
 		}),
+		StyleLabel = if current ~= "None"
+			then e(FieldSubLabel, { Text = "Pattern Style", LayoutOrder = 2 })
+			else nil,
 		StyleRow = if current ~= "None"
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "\u{2022} <b>Solid</b>: standard continuous center/edge markings."
 						.. "\n\u{2022} <b>Dashed</b>: dashed center & lane divider markings (works on 1-lane, 2-lane, and multi-lane roads).",
 				}),
-				LayoutOrder = 2,
-				Subject = e("Frame", {
-					Size = UDim2.new(1, 0, 0, 0),
-					BorderSizePixel = 0,
-					BackgroundColor3 = Colors.ACTION_BLUE,
-					AutomaticSize = Enum.AutomaticSize.Y,
-				}, styleChips),
+				LayoutOrder = 3,
+				Subject = e(SegmentedTrack, { Children = styleChips }),
 			})
 			else nil,
 		DashLengthInput = if showDashControls
@@ -270,9 +377,10 @@ local function LaneMarkingsPanel(props: {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "Length of each painted dash segment in studs (panjang tiap garis putus).",
 				}),
-				LayoutOrder = 3,
+				LayoutOrder = 4,
 				Subject = e(NumberInput, {
 					Label = "Dash Length",
+					Unit = "st",
 					Value = (state :: any).DashLength,
 					ValueEntered = function(value: number): number?
 						local len = math.clamp(value, 1, 100)
@@ -287,9 +395,10 @@ local function LaneMarkingsPanel(props: {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "Empty distance between consecutive dashes in studs (jarak antar marka putus-putus).",
 				}),
-				LayoutOrder = 4,
+				LayoutOrder = 5,
 				Subject = e(NumberInput, {
 					Label = "Dash Gap",
+					Unit = "st",
 					Value = (state :: any).DashGap,
 					ValueEntered = function(value: number): number?
 						local gap = math.clamp(value, 1, 200)
@@ -302,9 +411,9 @@ local function LaneMarkingsPanel(props: {
 		DashEdgesToggle = if current ~= "None" and isDashed
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "When checked, outer left/right edge lines also become dashed instead of solid.",
+					HelpRichText = "When enabled, outer left/right edge lines also become dashed instead of solid.",
 				}),
-				LayoutOrder = 5,
+				LayoutOrder = 6,
 				Subject = e(Checkbox, {
 					Label = "Dash Edge Lines",
 					Checked = (state :: any).DashEdgeLines == true,
@@ -336,14 +445,7 @@ local function SizingPanel(props: {
 		return nil :: any
 	end
 	local isIntersection = (state :: any).SegmentKind == "Intersection"
-	local sideChips: { [string]: any } = {
-		ListLayout = e("UIListLayout", {
-			FillDirection = Enum.FillDirection.Horizontal,
-			HorizontalAlignment = Enum.HorizontalAlignment.Left,
-			SortOrder = Enum.SortOrder.LayoutOrder,
-		}),
-		Corner = e("UICorner", { CornerRadius = UDim.new(0, 4) }),
-	}
+	local sideChips: { [string]: any } = {}
 	for idx, mode in SIDE_MODES do
 		sideChips[mode] = e(ChipForToggle, {
 			Text = mode,
@@ -382,6 +484,7 @@ local function SizingPanel(props: {
 			LayoutOrder = 2,
 			Subject = e(NumberInput, {
 				Label = "Width / Lane",
+				Unit = "st",
 				Value = state.LaneWidth,
 				ValueEntered = function(value: number): number?
 					if value <= 0 then
@@ -399,6 +502,7 @@ local function SizingPanel(props: {
 			LayoutOrder = 3,
 			Subject = e(NumberInput, {
 				Label = "Road Thickness",
+				Unit = "st",
 				Value = (state :: any).RoadThickness,
 				ValueEntered = function(value: number): number?
 					local thick = math.clamp(value, 0.2, 120)
@@ -414,6 +518,7 @@ local function SizingPanel(props: {
 			LayoutOrder = 4,
 			Subject = e(NumberInput, {
 				Label = "Side Path Width",
+				Unit = "st",
 				Value = state.SidewalkWidth,
 				ValueEntered = function(value: number): number?
 					local width = math.max(value, 0)
@@ -429,6 +534,7 @@ local function SizingPanel(props: {
 			LayoutOrder = 5,
 			Subject = e(NumberInput, {
 				Label = "Side Path Height",
+				Unit = "st",
 				Value = (state :: any).SidewalkHeight,
 				ValueEntered = function(value: number): number?
 					local h = math.clamp(value, 0, 8)
@@ -437,18 +543,16 @@ local function SizingPanel(props: {
 				end,
 			}),
 		}),
+		SidewalkSideLabel = if (not isIntersection and state.SidewalkWidth > 0)
+			then e(FieldSubLabel, { Text = "Side Path Sides", LayoutOrder = 6 })
+			else nil,
 		SidewalkSideChips = if (not isIntersection and state.SidewalkWidth > 0)
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "Choose which sides have raised side paths: Both, Left only, or Right only.",
 				}),
-				LayoutOrder = 6,
-				Subject = e("Frame", {
-					Size = UDim2.new(1, 0, 0, 0),
-					BorderSizePixel = 0,
-					BackgroundColor3 = Colors.ACTION_BLUE,
-					AutomaticSize = Enum.AutomaticSize.Y,
-				}, sideChips),
+				LayoutOrder = 7,
+				Subject = e(SegmentedTrack, { Children = sideChips }),
 			})
 			else nil,
 		CornerRadiusInput = if isIntersection
@@ -456,9 +560,10 @@ local function SizingPanel(props: {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "The corner curve radius, controlled through the bounding box size beyond what the roads' widths require.",
 				}),
-				LayoutOrder = 7,
+				LayoutOrder = 8,
 				Subject = e(NumberInput, {
 					Label = "Corner Radius",
+					Unit = "st",
 					Value = (state :: any).CornerRadius,
 					ValueEntered = function(value: number): number?
 						local radius = math.max(value, 0)
@@ -473,9 +578,10 @@ local function SizingPanel(props: {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "Width of the zebra crosswalks in front of the stop lines. Zero removes them.",
 				}),
-				LayoutOrder = 8,
+				LayoutOrder = 9,
 				Subject = e(NumberInput, {
 					Label = "Crosswalk Width",
+					Unit = "st",
 					Value = (state :: any).CrossingWidth,
 					ValueEntered = function(value: number): number?
 						local width = math.max(value, 0)
@@ -497,14 +603,7 @@ local function RoadsidePanel(props: {
 	if state.Kind == "none" or (state :: any).SegmentKind == "Intersection" then
 		return nil :: any
 	end
-	local railChips: { [string]: any } = {
-		ListLayout = e("UIListLayout", {
-			FillDirection = Enum.FillDirection.Horizontal,
-			HorizontalAlignment = Enum.HorizontalAlignment.Left,
-			SortOrder = Enum.SortOrder.LayoutOrder,
-		}),
-		Corner = e("UICorner", { CornerRadius = UDim.new(0, 4) }),
-	}
+	local railChips: { [string]: any } = {}
 	for idx, mode in GUARDRAIL_MODES do
 		railChips[mode] = e(ChipForToggle, {
 			Text = mode,
@@ -516,14 +615,7 @@ local function RoadsidePanel(props: {
 		})
 	end
 
-	local propChips: { [string]: any } = {
-		ListLayout = e("UIListLayout", {
-			FillDirection = Enum.FillDirection.Horizontal,
-			HorizontalAlignment = Enum.HorizontalAlignment.Left,
-			SortOrder = Enum.SortOrder.LayoutOrder,
-		}),
-		Corner = e("UICorner", { CornerRadius = UDim.new(0, 4) }),
-	}
+	local propChips: { [string]: any } = {}
 	for idx, item in PROP_MODES do
 		propChips[item.Id] = e(ChipForToggle, {
 			Text = item.Label,
@@ -540,38 +632,31 @@ local function RoadsidePanel(props: {
 		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
+		GuardrailLabel = e(FieldSubLabel, { Text = "Guardrail", LayoutOrder = 1 }),
 		GuardrailRow = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
 				HelpRichText = "Add metallic guardrails along the Left, Right, or Both outer edges of the road.",
 			}),
-			LayoutOrder = 1,
-			Subject = e("Frame", {
-				Size = UDim2.new(1, 0, 0, 0),
-				BorderSizePixel = 0,
-				BackgroundColor3 = Colors.ACTION_BLUE,
-				AutomaticSize = Enum.AutomaticSize.Y,
-			}, railChips),
+			LayoutOrder = 2,
+			Subject = e(SegmentedTrack, { Children = railChips }),
 		}),
+		PropsLabel = e(FieldSubLabel, { Text = "Roadside Props", LayoutOrder = 3 }),
 		PropsRow = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
 				HelpRichText = "Automatically place Street Lamps or Bollards along the outer edge of this segment.",
 			}),
-			LayoutOrder = 2,
-			Subject = e("Frame", {
-				Size = UDim2.new(1, 0, 0, 0),
-				BorderSizePixel = 0,
-				BackgroundColor3 = Colors.ACTION_BLUE,
-				AutomaticSize = Enum.AutomaticSize.Y,
-			}, propChips),
+			LayoutOrder = 4,
+			Subject = e(SegmentedTrack, { Children = propChips }),
 		}),
 		PropSpacingInput = if (state :: any).AutoProps ~= "None"
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "Distance in studs between roadside props along the segment.",
 				}),
-				LayoutOrder = 3,
+				LayoutOrder = 5,
 				Subject = e(NumberInput, {
 					Label = "Prop Spacing",
+					Unit = "st",
 					Value = (state :: any).PropSpacing,
 					ValueEntered = function(value: number): number?
 						local sp = math.clamp(value, 12, 160)
@@ -600,18 +685,21 @@ local function ToolsPanel(props: {
 		SnapBtn = if hasSel
 			then e(OperationButton, {
 				Text = "Snap Node to Terrain",
-				Height = 26,
+				Height = 28,
 				Disabled = false,
-				Color = Colors.ACTION_BLUE,
+				Color = Colors.ACCENT_BLUE,
+				HoverColor = Colors.ACCENT_BLUE_HOVER,
 				LayoutOrder = 1,
 				OnClick = props.SnapToTerrain,
 			})
 			else nil,
 		CarveBtn = e(OperationButton, {
 			Text = if hasSel then "Carve & Fill Terrain" else "Carve & Fill All Terrain",
-			Height = 26,
+			Height = 28,
 			Disabled = false,
-			Color = Color3.fromRGB(48, 86, 128),
+			Color = Colors.SURFACE_BUTTON,
+			HoverColor = Colors.SURFACE_BUTTON_HOVER,
+			BorderColor = Colors.BORDER_INPUT,
 			LayoutOrder = 2,
 			OnClick = function()
 				props.CarveFillTerrain(not hasSel)
@@ -619,9 +707,10 @@ local function ToolsPanel(props: {
 		}),
 		BakeBtn = e(OperationButton, {
 			Text = if hasSel then "Bake Selected to Model" else "Bake All Roads",
-			Height = 26,
+			Height = 28,
 			Disabled = false,
-			Color = Color3.fromRGB(28, 128, 86),
+			Color = Colors.ACCENT_GREEN,
+			HoverColor = Colors.ACCENT_GREEN_HOVER,
 			LayoutOrder = 3,
 			OnClick = function()
 				props.BakeRoads(not hasSel)
@@ -638,36 +727,22 @@ local function AddPanel(props: {
 	AddIntersection: (throughRoad: boolean) -> (),
 	LayoutOrder: number?,
 })
-	-- With an endpoint selected the add handles in the viewport are the way to
-	-- extend the road; the camera-add section only applies when nothing is.
 	if props.SelectionState.Kind ~= "none" then
 		return nil :: any
 	end
 	local nextOrder = createNextOrder()
 	return e(SubPanel, {
-		Title = "Add",
-		Padding = UDim.new(0, 8),
+		Title = "Add Segment",
+		Padding = UDim.new(0, 7),
 		LayoutOrder = props.LayoutOrder,
 	}, {
-		Hint = e("TextLabel", {
-			Size = UDim2.new(1, 0, 0, 0),
-			AutomaticSize = Enum.AutomaticSize.Y,
-			BackgroundTransparency = 1,
-			TextColor3 = Colors.OFFWHITE,
-			Text = "Add a segment in front of the camera:",
-			TextWrapped = true,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			Font = Enum.Font.SourceSans,
-			TextSize = 16,
-			LayoutOrder = nextOrder(),
-		}),
 		AlignToWorld = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
 				HelpRichText = "Snap added segments to the nearest world axis instead of following the camera's heading.",
 			}),
 			LayoutOrder = nextOrder(),
 			Subject = e(Checkbox, {
-				Label = "Align to world",
+				Label = "Align to World",
 				Checked = props.CurrentSettings.AlignToWorld,
 				Changed = function(checked: boolean)
 					props.CurrentSettings.AlignToWorld = checked
@@ -684,35 +759,37 @@ local function AddPanel(props: {
 			ListLayout = e("UIListLayout", {
 				SortOrder = Enum.SortOrder.LayoutOrder,
 				FillDirection = Enum.FillDirection.Horizontal,
-				Padding = UDim.new(0, 4),
+				Padding = UDim.new(0, 6),
 			}),
 			StraightButton = e("Frame", {
-				Size = UDim2.new(0.5, -2, 0, 0),
+				Size = UDim2.new(0.5, -3, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
 				BackgroundTransparency = 1,
 				LayoutOrder = 1,
 			}, {
 				Button = e(OperationButton, {
 					Text = "Straight",
-					Height = 28,
+					Height = 30,
 					Disabled = false,
-					Color = Colors.ACTION_BLUE,
+					Color = Colors.ACCENT_BLUE,
+					HoverColor = Colors.ACCENT_BLUE_HOVER,
 					OnClick = function()
 						props.AddSegment("Straight")
 					end,
 				}),
 			}),
 			CurveButton = e("Frame", {
-				Size = UDim2.new(0.5, -2, 0, 0),
+				Size = UDim2.new(0.5, -3, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
 				BackgroundTransparency = 1,
 				LayoutOrder = 2,
 			}, {
 				Button = e(OperationButton, {
 					Text = "Curve",
-					Height = 28,
+					Height = 30,
 					Disabled = false,
-					Color = Colors.ACTION_BLUE,
+					Color = Colors.ACCENT_BLUE,
+					HoverColor = Colors.ACCENT_BLUE_HOVER,
 					OnClick = function()
 						props.AddSegment("Curve")
 					end,
@@ -728,10 +805,10 @@ local function AddPanel(props: {
 			ListLayout = e("UIListLayout", {
 				SortOrder = Enum.SortOrder.LayoutOrder,
 				FillDirection = Enum.FillDirection.Horizontal,
-				Padding = UDim.new(0, 4),
+				Padding = UDim.new(0, 6),
 			}),
 			TButton = e("Frame", {
-				Size = UDim2.new(0.5, -2, 0, 0),
+				Size = UDim2.new(0.5, -3, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
 				BackgroundTransparency = 1,
 				LayoutOrder = 1,
@@ -740,14 +817,16 @@ local function AddPanel(props: {
 					Text = "T Junction",
 					Height = 28,
 					Disabled = false,
-					Color = Colors.ACTION_BLUE,
+					Color = Colors.SURFACE_BUTTON,
+					HoverColor = Colors.SURFACE_BUTTON_HOVER,
+					BorderColor = Colors.BORDER_INPUT,
 					OnClick = function()
 						props.AddIntersection(false)
 					end,
 				}),
 			}),
 			XButton = e("Frame", {
-				Size = UDim2.new(0.5, -2, 0, 0),
+				Size = UDim2.new(0.5, -3, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
 				BackgroundTransparency = 1,
 				LayoutOrder = 2,
@@ -756,7 +835,9 @@ local function AddPanel(props: {
 					Text = "X Junction",
 					Height = 28,
 					Disabled = false,
-					Color = Colors.ACTION_BLUE,
+					Color = Colors.SURFACE_BUTTON,
+					HoverColor = Colors.SURFACE_BUTTON_HOVER,
+					BorderColor = Colors.BORDER_INPUT,
 					OnClick = function()
 						props.AddIntersection(true)
 					end,
@@ -773,45 +854,67 @@ local function PresetTile(props: {
 	OnClick: () -> (),
 })
 	local preset = props.Preset
+	local hovered, setHovered = React.useState(false)
 	return e("ImageButton", {
 		BackgroundColor3 = preset.PlaceholderColor,
 		BorderSizePixel = 0,
 		Image = preset.Image,
 		ImageColor3 = preset.ImageTint or Color3.new(1, 1, 1),
 		ScaleType = Enum.ScaleType.Crop,
-		AutoButtonColor = true,
+		AutoButtonColor = false,
 		LayoutOrder = props.LayoutOrder,
 		[React.Event.MouseButton1Click] = props.OnClick,
+		[React.Event.MouseEnter] = function()
+			setHovered(true)
+		end,
+		[React.Event.MouseLeave] = function()
+			setHovered(false)
+		end,
 	}, {
 		Corner = e("UICorner", {
 			CornerRadius = UDim.new(0, 6),
 		}),
-		Stroke = if props.Selected
-			then e("UIStroke", {
-				Color = Colors.ACTION_BLUE,
-				Thickness = 2,
-				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-			})
-			else nil,
+		Stroke = e("UIStroke", {
+			Color = if props.Selected
+				then Colors.ACCENT_BLUE
+				elseif hovered then Colors.BORDER_HOVER
+				else Colors.BORDER_SUBTLE,
+			Thickness = if props.Selected then 2 else 1,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		}),
+		-- Scrim gelap halus di bagian bawah agar nama preset terbaca tegas tanpa outline tebal
+		Scrim = e("Frame", {
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.fromScale(0, 1),
+			Size = UDim2.fromScale(1, 0.58),
+			BackgroundColor3 = Color3.fromRGB(10, 12, 16),
+			BorderSizePixel = 0,
+		}, {
+			Corner = e("UICorner", {
+				CornerRadius = UDim.new(0, 6),
+			}),
+			Gradient = e("UIGradient", {
+				Rotation = 90,
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1),
+					NumberSequenceKeypoint.new(0.45, 0.4),
+					NumberSequenceKeypoint.new(1, 0.12),
+				}),
+			}),
+		}),
 		NameLabel = e("TextLabel", {
 			AnchorPoint = Vector2.new(0.5, 1),
-			Position = UDim2.new(0.5, 0, 1, -4),
-			Size = UDim2.new(1, -8, 0, 0),
+			Position = UDim2.new(0.5, 0, 1, -5),
+			Size = UDim2.new(1, -10, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
 			Text = preset.Name,
-			TextColor3 = Colors.WHITE,
+			TextColor3 = Colors.TEXT_PRIMARY,
 			TextWrapped = true,
-			Font = Enum.Font.SourceSansBold,
-			TextSize = 14,
-		}, {
-			-- A UIStroke outlines the glyphs thicker and more opaque than
-			-- the built-in TextStroke can
-			Outline = e("UIStroke", {
-				Color = Colors.BLACK,
-				Thickness = 2,
-				ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
-			}),
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Font = Enum.Font.GothamBold,
+			TextSize = 11,
+			ZIndex = 2,
 		}),
 	})
 end
@@ -822,13 +925,12 @@ local function PresetsPanel(props: {
 	UpdatedSettings: () -> (),
 	LayoutOrder: number?,
 })
-	-- Shown alongside the Add section: presets only affect the add buttons
 	if props.SelectionState.Kind ~= "none" then
 		return nil :: any
 	end
 	local tiles: { [string]: any } = {
 		Layout = e("UIGridLayout", {
-			CellSize = UDim2.new(0.5, -3, 0, 54),
+			CellSize = UDim2.new(0.5, -3, 0, 56),
 			CellPadding = UDim2.fromOffset(6, 6),
 			SortOrder = Enum.SortOrder.LayoutOrder,
 		}),
@@ -840,8 +942,6 @@ local function PresetsPanel(props: {
 			Selected = selected,
 			LayoutOrder = index,
 			OnClick = function()
-				-- Clicking the selected tile deselects it, going back to
-				-- inheriting appearance from nearby roads
 				props.CurrentSettings.SelectedPreset = if selected then "" else preset.Key
 				props.UpdatedSettings()
 			end,
@@ -870,14 +970,15 @@ local function CloseButton(props: {
 		AutomaticSize = Enum.AutomaticSize.Y,
 	}, {
 		Padding = e("UIPadding", {
-			PaddingTop = UDim.new(0, 8),
-			PaddingBottom = UDim.new(0, 12),
-			PaddingLeft = UDim.new(0, 12),
-			PaddingRight = UDim.new(0, 12),
+			PaddingTop = UDim.new(0, 2),
+			PaddingBottom = UDim.new(0, 4),
 		}),
 		CancelButton = e(OperationButton, {
-			Text = "Close <i>Roader</i>",
-			Color = Colors.DARK_RED,
+			Text = "Close Roader",
+			Color = Colors.DANGER_BG,
+			HoverColor = Colors.DANGER_BG_HOVER,
+			TextColor = Colors.DANGER_TEXT,
+			BorderColor = Colors.DANGER_BORDER,
 			Disabled = false,
 			Height = 30,
 			OnClick = function()
