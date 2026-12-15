@@ -195,7 +195,7 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so RoadHelper works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "2.4.2"
+local ROADER_GEN_VERSION = "2.5.0"
 
 -- Memastikan ProceduralModel memakai generator Roader v2.4 (3 zona marka Center/Side/Edge, Kanstin/Curb belang 2 warna, Trotoar Marker + Nat Beton, serta Road/Sidewalk Color & Material).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
@@ -255,9 +255,16 @@ local GEOMETRY_ATTRIBUTES = {
 	ThroughRoad = true,
 }
 
-local function createRoadSession(plugin: Plugin)
+local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> boolean)?)
 	local session = {}
 	local changeSignal = Signal.new()
+
+	local function snapStraightActive(): boolean
+		if isSnapStraightEnabled then
+			return isSnapStraightEnabled()
+		end
+		return true
+	end
 
 	--------------------------------------------------------------------------
 	-- State
@@ -819,6 +826,17 @@ local function createRoadSession(plugin: Plugin)
 			end
 			newWorldPosition, snapMate = snapToOpenEndpoint(newWorldPosition, movingModels, nil)
 		end
+		-- Magnet Snap Straight: saat tidak menempel ke ujung jalan lain, tarik ujung
+		-- agar pas nol ke garis lurus (Sway = 0) & datar (Y = 0) dalam radius toleransi.
+		if not snapMate and not moveIntersection and snapStraightActive() then
+			local primary = moveTargets[1]
+			if primary then
+				local primaryInfo = RoadMath.getSegmentInfo(primary.Model)
+				if primaryInfo and primaryInfo.Kind ~= "Intersection" then
+					newWorldPosition = RoadMath.snapMoveTarget(primaryInfo, primary.Id, newWorldPosition)
+				end
+			end
+		end
 		for _, target in moveTargets do
 			local info = RoadMath.getSegmentInfo(target.Model)
 			if info then
@@ -1188,6 +1206,9 @@ local function createRoadSession(plugin: Plugin)
 		worldPosition, snapMate = snapToOpenEndpoint(worldPosition, { ref.Model }, addSourceRef)
 		local info = RoadMath.getSegmentInfo(ref.Model)
 		if info then
+			if not snapMate and snapStraightActive() then
+				worldPosition = RoadMath.snapMoveTarget(info, ref.Id, worldPosition)
+			end
 			local ok, err = pcall(function()
 				applySolutionToRef(ref, RoadMath.solveMove(info, ref.Id, worldPosition))
 			end)
@@ -2078,6 +2099,169 @@ local function createRoadSession(plugin: Plugin)
 		updateDragger()
 		changeSignal:Fire()
 		return normalizedValue
+	end
+
+	-- Helper bersama untuk SnapStraight & LevelSegment: menggeser satu ujung segmen
+	-- ke targetWorld sembari menjaga sambungan partner di kedua ujung tetap rapat.
+	local function applyAlignmentTransform(
+		recordingName: string,
+		computeTarget: (segment: RoadMath.SegmentInfo, moveEnd: RoadMath.Endpoint, anchorEnd: RoadMath.Endpoint) -> Vector3,
+		resetAttributes: (model: Model) -> ()
+	)
+		local selected = getSelectedEndpoint()
+		if not selected or selected.Segment.Kind == "Intersection" then
+			return
+		end
+		local model = selected.Segment.Model
+		local moveId: RoadMath.EndpointId = selected.Id
+		local anchorId: RoadMath.EndpointId = if selected.Id == "Blue" then "Red" else "Blue"
+
+		-- Jika ujung terpilih menempel pada Intersection sementara ujung satunya terbuka,
+		-- jadikan ujung Intersection sebagai jangkar agar perempatan tidak ikut tergeser.
+		local selPartner = partnerOfEndpoint(selected)
+		local oppEnd = RoadMath.getEndpoint(selected.Segment, anchorId)
+		local oppPartner = partnerOfEndpoint(oppEnd)
+		if selPartner and selPartner.Segment.Kind == "Intersection" and not oppPartner then
+			moveId, anchorId = anchorId, moveId
+		end
+
+		local moveEnd = RoadMath.getEndpoint(selected.Segment, moveId)
+		local anchorEnd = RoadMath.getEndpoint(selected.Segment, anchorId)
+		local partnerMove = partnerOfEndpoint(moveEnd)
+		local partnerAnchor = partnerOfEndpoint(anchorEnd)
+
+		local targetWorld = computeTarget(selected.Segment, moveEnd, anchorEnd)
+		local moveDelta = targetWorld - moveEnd.WorldCFrame.Position
+
+		-- Kumpulkan koneksi perempatan jika partner ujung gerak adalah Intersection
+		local moveIxConnected: { IntersectionConnection }? = nil
+		if partnerMove and partnerMove.Segment.Kind == "Intersection" then
+			local list: { IntersectionConnection } = {}
+			for _, ep in RoadMath.allEndpoints(partnerMove.Segment) do
+				if ep.Id ~= partnerMove.Id then
+					local mate = partnerOfEndpoint(ep)
+					if mate and mate.Segment.Kind ~= "Intersection" and mate.Segment.Model ~= model then
+						table.insert(list, {
+							Ref = { Model = mate.Segment.Model, Id = mate.Id },
+							EndId = ep.Id,
+						})
+					end
+				end
+			end
+			moveIxConnected = list
+		end
+
+		local moveRef: EndpointRef = { Model = model, Id = moveId }
+		local anchorRef: EndpointRef = { Model = model, Id = anchorId }
+		local partnerMoveRef: EndpointRef? = if partnerMove
+			then { Model = partnerMove.Segment.Model, Id = partnerMove.Id }
+			else nil
+		local partnerAnchorRef: EndpointRef? = if partnerAnchor
+			then { Model = partnerAnchor.Segment.Model, Id = partnerAnchor.Id }
+			else nil
+
+		beginRecording(recordingName)
+		ensureRoaderGenerator(model, selected.Segment.Kind)
+		resetAttributes(model)
+
+		local liveInfo = RoadMath.getSegmentInfo(model)
+		if liveInfo then
+			local ok, err = pcall(function()
+				applySolutionToRef(moveRef, RoadMath.solveMove(liveInfo, moveRef.Id, targetWorld))
+			end)
+			if not ok then
+				warn("Roader: " .. recordingName .. " failed: " .. tostring(err))
+			end
+		end
+
+		-- Pastikan ujung jangkar ikut diperbarui jika terjadi SwapEnds
+		anchorRef.Id = if moveRef.Id == "Blue" then "Red" else "Blue"
+
+		if partnerMove and partnerMoveRef then
+			if partnerMove.Segment.Kind == "Intersection" then
+				if moveDelta.Magnitude > 1e-4 then
+					partnerMove.Segment.Model:PivotTo(partnerMove.Segment.Model:GetPivot() + moveDelta)
+					if moveIxConnected then
+						reseatConnectedEnds(partnerMove.Segment.Model, moveIxConnected)
+					end
+				end
+			else
+				local pInfo = RoadMath.getSegmentInfo(partnerMoveRef.Model)
+				if pInfo then
+					pcall(function()
+						applySolutionToRef(partnerMoveRef, RoadMath.solveMove(pInfo, partnerMoveRef.Id, targetWorld))
+					end)
+				end
+				local updatedMoveEnd = resolveEndpoint(moveRef)
+				if updatedMoveEnd then
+					alignEndFaceToMate(partnerMoveRef, updatedMoveEnd)
+				end
+				pcall(function()
+					(partnerMoveRef.Model :: any):ForceGeneration()
+				end)
+			end
+		end
+
+		if partnerAnchor and partnerAnchorRef and partnerAnchor.Segment.Kind ~= "Intersection" then
+			local updatedAnchorEnd = resolveEndpoint(anchorRef)
+			if updatedAnchorEnd then
+				alignEndFaceToMate(partnerAnchorRef, updatedAnchorEnd)
+			end
+			pcall(function()
+				(partnerAnchorRef.Model :: any):ForceGeneration()
+			end)
+		end
+
+		pcall(function()
+			(model :: any):ForceGeneration()
+		end)
+		finishRecording()
+		updateDragger()
+		changeSignal:Fire()
+	end
+
+	-- Luruskan segmen secara horizontal: nolkan Sway (atau samakan kaki Curve 90°)
+	-- serta reset Direction kedua ujung ke 0° tanpa mengubah ketinggian Y/Grade/Bank.
+	function session.SnapStraight()
+		applyAlignmentTransform(
+			"Snap Straight",
+			function(segment, moveEnd, anchorEnd)
+				local rotation = segment.Pivot.Rotation
+				local offset = rotation:VectorToObjectSpace(moveEnd.WorldCFrame.Position - anchorEnd.WorldCFrame.Position)
+				if segment.Kind == "Straight" then
+					return anchorEnd.WorldCFrame.Position
+						+ rotation:VectorToWorldSpace(Vector3.new(0, offset.Y, offset.Z))
+				else
+					-- Untuk Curve: jadikan busur 90° simetris (Size.X == Size.Z)
+					local sign = if moveEnd.Id == "Red" then 1 else -1
+					local leg = math.max((math.abs(offset.X) + math.abs(offset.Z)) * 0.5, segment.Width * 0.5)
+					return anchorEnd.WorldCFrame.Position
+						+ rotation:VectorToWorldSpace(Vector3.new(sign * leg, offset.Y, sign * leg))
+				end
+			end,
+			function(model)
+				model:SetAttribute("AdjustBlueDir", 0)
+				model:SetAttribute("AdjustRedDir", 0)
+			end
+		)
+	end
+
+	-- Ratakan segmen secara vertikal: nolkan beda tinggi (Size.Y = 0) serta reset
+	-- Grade dan Bank kedua ujung ke 0° tanpa mengubah jalur horizontal / Direction.
+	function session.LevelSegment()
+		applyAlignmentTransform(
+			"Level Road",
+			function(_segment, moveEnd, anchorEnd)
+				local p = moveEnd.WorldCFrame.Position
+				return Vector3.new(p.X, anchorEnd.WorldCFrame.Position.Y, p.Z)
+			end,
+			function(model)
+				model:SetAttribute("AdjustBlueGrade", 0)
+				model:SetAttribute("AdjustRedGrade", 0)
+				model:SetAttribute("AdjustBlueBank", 0)
+				model:SetAttribute("AdjustRedBank", 0)
+			end
+		)
 	end
 
 	session.AddInFrontOfCamera = addInFrontOfCamera

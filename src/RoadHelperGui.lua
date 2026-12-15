@@ -247,7 +247,11 @@ end
 
 local function ParametersPanel(props: {
 	SelectionState: createRoadSession.SelectionState,
+	CurrentSettings: Settings.RoadHelperSettings,
+	UpdatedSettings: () -> (),
 	SetAdjustValue: (axis: RoadMath.AdjustAxis, value: number) -> number?,
+	SnapStraight: () -> (),
+	LevelSegment: () -> (),
 	SetBlend: (value: boolean) -> (),
 	SetSegmentAttribute: (name: string, value: any) -> (),
 	LayoutOrder: number?,
@@ -326,6 +330,70 @@ local function ParametersPanel(props: {
 				ValueEntered = function(value: number): number?
 					return props.SetAdjustValue("Bank", value)
 				end,
+			}),
+		}),
+		SnapDivider = e(SubtleDivider, {
+			LayoutOrder = nextOrder(),
+		}),
+		AutoSnapStraight = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "Magnetically snaps dragged endpoints onto the exact straight centerline and flat elevation so straight roads stay clean box parts instead of wedge Fill triangles.",
+			}),
+			LayoutOrder = nextOrder(),
+			Subject = e(Checkbox, {
+				Label = "Auto Snap Straight",
+				Checked = props.CurrentSettings.SnapStraight,
+				Changed = function(checked: boolean)
+					props.CurrentSettings.SnapStraight = checked
+					props.UpdatedSettings()
+				end,
+			}),
+		}),
+		AlignActionsRow = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = if (state :: any).SegmentKind == "Curve"
+					then "<b>Square 90°</b>: makes this curve a clean symmetric 90° arc and resets Direction to 0°.\n<b>Level</b>: flattens elevation and resets Grade &amp; Bank to 0°."
+					else "<b>Snap Straight</b>: removes horizontal sway and resets Direction to 0° so the road uses clean box parts instead of Fill wedges.\n<b>Level</b>: flattens elevation and resets Grade &amp; Bank to 0°.",
+			}),
+			LayoutOrder = nextOrder(),
+			Subject = e("Frame", {
+				Size = UDim2.new(1, 0, 0, 26),
+				BackgroundTransparency = 1,
+			}, {
+				ListLayout = e("UIListLayout", {
+					FillDirection = Enum.FillDirection.Horizontal,
+					SortOrder = Enum.SortOrder.LayoutOrder,
+					Padding = UDim.new(0, 6),
+				}),
+				SnapStraightWrap = e("Frame", {
+					Size = UDim2.new(0.62, -3, 1, 0),
+					BackgroundTransparency = 1,
+					LayoutOrder = 1,
+				}, {
+					Button = e(OperationButton, {
+						Text = if (state :: any).SegmentKind == "Curve" then "Square 90°" else "Snap Straight",
+						Height = 26,
+						Disabled = false,
+						Color = Colors.ACCENT_BLUE,
+						HoverColor = Colors.ACCENT_BLUE_HOVER,
+						OnClick = props.SnapStraight,
+					}),
+				}),
+				LevelWrap = e("Frame", {
+					Size = UDim2.new(0.38, -3, 1, 0),
+					BackgroundTransparency = 1,
+					LayoutOrder = 2,
+				}, {
+					Button = e(OperationButton, {
+						Text = "Level",
+						Height = 26,
+						Disabled = false,
+						Color = Colors.SURFACE_BUTTON,
+						HoverColor = Colors.SURFACE_BUTTON_HOVER,
+						BorderColor = Colors.BORDER_INPUT,
+						OnClick = props.LevelSegment,
+					}),
+				}),
 			}),
 		}),
 	})
@@ -1523,6 +1591,8 @@ local function RoadHelperGui(props: {
 	GuiState: PluginGuiTypes.PluginGuiMode,
 	SelectionState: createRoadSession.SelectionState,
 	SetAdjustValue: (axis: RoadMath.AdjustAxis, value: number) -> number?,
+	SnapStraight: () -> (),
+	LevelSegment: () -> (),
 	SetBlend: (value: boolean) -> (),
 	SetSegmentAttribute: (name: string, value: any) -> (),
 	SetLaneMarkings: (mode: string) -> (),
@@ -1554,7 +1624,11 @@ local function RoadHelperGui(props: {
 		}),
 		ParametersPanel = e(ParametersPanel, {
 			SelectionState = props.SelectionState,
+			CurrentSettings = props.CurrentSettings,
+			UpdatedSettings = props.UpdatedSettings,
 			SetAdjustValue = props.SetAdjustValue,
+			SnapStraight = props.SnapStraight,
+			LevelSegment = props.LevelSegment,
 			SetBlend = props.SetBlend,
 			SetSegmentAttribute = props.SetSegmentAttribute,
 			LayoutOrder = nextOrder(),

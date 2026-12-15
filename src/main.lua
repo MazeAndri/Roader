@@ -83,6 +83,16 @@ return function(plugin: Plugin, panel: DockWidgetPluginGui, buttonClicked: Signa
 					end
 					return value
 				end,
+				SnapStraight = function()
+					if session then
+						session.SnapStraight()
+					end
+				end,
+				LevelSegment = function()
+					if session then
+						session.LevelSegment()
+					end
+				end,
 				SetBlend = function(value: boolean)
 					if session then
 						session.SetBlend(value)
@@ -166,7 +176,9 @@ return function(plugin: Plugin, panel: DockWidgetPluginGui, buttonClicked: Signa
 		setButtonActive(newActive)
 		active = newActive
 		if newActive then
-			local newSession = createRoadSession(plugin)
+			local newSession = createRoadSession(plugin, function()
+				return activeSettings.SnapStraight
+			end)
 			sessionChangedCn = newSession.ChangeSignal:Connect(updateUI)
 			session = newSession
 			if not pluginActive then

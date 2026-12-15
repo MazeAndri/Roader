@@ -356,21 +356,26 @@ function RoadMath.solveMove(segment: SegmentInfo, movedId: EndpointId, newWorldP
 	local newSize: Vector3
 	local newFlip: boolean
 	if segment.Kind == "Straight" then
+		-- Bersihkan residu floating-point mikro (< 1e-4) agar jalan lurus/datar tidak
+		-- berubah menjadi ratusan WedgePart "Fill" akibat Sway/Y 0.00001 stud.
+		local dx = if math.abs(delta.X) < 1e-4 then 0 else delta.X
+		local dy = if math.abs(delta.Y) < 1e-4 then 0 else delta.Y
 		-- Lateral offset becomes sway (and its side selects Flip)
-		newFlip = delta.X < 0
+		newFlip = dx < 0
 		newSize = Vector3.new(
-			width + math.abs(delta.X),
-			delta.Y,
+			width + math.abs(dx),
+			dy,
 			math.max(delta.Z, RoadMath.MIN_LENGTH)
 		)
 	else
 		-- The corner's entry/exit are on perpendicular faces; each in-plane
 		-- delta axis maps to one size axis. Flip selects which end is the top.
-		newFlip = delta.Y < 0
+		local dy = if math.abs(delta.Y) < 1e-4 then 0 else delta.Y
+		newFlip = dy < 0
 		local w = width / 2
 		newSize = Vector3.new(
 			math.max(delta.X, width - w) + w,
-			math.abs(delta.Y),
+			math.abs(dy),
 			math.max(delta.Z, width - w) + w
 		)
 	end
@@ -384,6 +389,60 @@ function RoadMath.solveMove(segment: SegmentInfo, movedId: EndpointId, newWorldP
 		Flip = newFlip,
 		SwapEnds = swapEnds,
 	}
+end
+
+-- Magnet Snap Straight saat menggeser endpoint: menarik posisi ujung terpilih agar
+-- tepat jatuh ke garis sumbu lurus (sway = 0) dan/atau datar (delta.Y = 0) ketika
+-- berada dalam radius toleransi, sehingga jalan tetap memakai Part kotak mulus.
+RoadMath.SNAP_STRAIGHT_LATERAL_TOLERANCE = 1.5
+RoadMath.SNAP_STRAIGHT_VERTICAL_TOLERANCE = 0.5
+
+function RoadMath.snapMoveTarget(
+	segment: SegmentInfo,
+	movedId: EndpointId,
+	worldPosition: Vector3,
+	lateralTolerance: number?,
+	verticalTolerance: number?
+): Vector3
+	if segment.Kind == "Intersection" then
+		return worldPosition
+	end
+	local fixedId: EndpointId = if movedId == "Blue" then "Red" else "Blue"
+	local fixedWorld = RoadMath.getEndpoint(segment, fixedId).WorldCFrame.Position
+	local rotation = segment.Pivot.Rotation
+	local offset = rotation:VectorToObjectSpace(worldPosition - fixedWorld)
+	local latTol = lateralTolerance or RoadMath.SNAP_STRAIGHT_LATERAL_TOLERANCE
+	local vertTol = verticalTolerance or RoadMath.SNAP_STRAIGHT_VERTICAL_TOLERANCE
+
+	local snappedX = offset.X
+	local snappedY = offset.Y
+	local snappedZ = offset.Z
+
+	-- Magnet vertikal (datar Y = 0) untuk Straight maupun Curve
+	if math.abs(snappedY) <= vertTol then
+		snappedY = 0
+	end
+
+	-- Magnet garis lurus horizontal khusus Straight
+	if segment.Kind == "Straight" then
+		local blueEff = RoadMath.getEffectiveAdjustValue(RoadMath.getEndpoint(segment, "Blue"), "Dir")
+		local redEff = RoadMath.getEffectiveAdjustValue(RoadMath.getEndpoint(segment, "Red"), "Dir")
+		if math.abs(blueEff - redEff) < 0.05 and math.abs(blueEff) <= 45 and math.abs(blueEff) > 0.01 then
+			-- Jalan lurus diagonal dengan kedua ujung sejajar: proyeksikan ke garis arah aktual
+			local rad = math.rad(blueEff)
+			local dirX, dirZ = math.sin(rad), math.cos(rad)
+			local perp = snappedX * dirZ - snappedZ * dirX
+			if math.abs(perp) <= latTol then
+				local along = snappedX * dirX + snappedZ * dirZ
+				snappedX = dirX * along
+				snappedZ = dirZ * along
+			end
+		elseif math.abs(snappedX) <= latTol then
+			snappedX = 0
+		end
+	end
+
+	return fixedWorld + rotation:VectorToWorldSpace(Vector3.new(snappedX, snappedY, snappedZ))
 end
 
 -- The attribute updates accompanying a SwapEnds solution: the blue and red

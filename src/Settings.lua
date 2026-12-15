@@ -5,6 +5,7 @@ local PluginGuiTypes = require("./PluginGui/Types")
 
 export type RoadHelperSettings = PluginGuiTypes.PluginGuiSettings & {
 	AlignToWorld: boolean,
+	SnapStraight: boolean,
 	SelectedPreset: string,
 }
 
@@ -23,6 +24,7 @@ local function loadSettings(plugin: Plugin): RoadHelperSettings
 		HaveHelp = if raw.HaveHelp ~= nil then raw.HaveHelp else true,
 		DoneTutorial = if raw.DoneTutorial ~= nil then raw.DoneTutorial else false,
 		AlignToWorld = if raw.AlignToWorld ~= nil then raw.AlignToWorld else true,
+		SnapStraight = if raw.SnapStraight ~= nil then raw.SnapStraight else true,
 		SelectedPreset = if raw.SelectedPreset ~= nil then raw.SelectedPreset else "Pebble",
 	}
 end
@@ -37,6 +39,7 @@ local function saveSettings(plugin: Plugin, settings: RoadHelperSettings)
 		HaveHelp = settings.HaveHelp,
 		DoneTutorial = settings.DoneTutorial,
 		AlignToWorld = settings.AlignToWorld,
+		SnapStraight = settings.SnapStraight,
 		SelectedPreset = settings.SelectedPreset,
 	})
 end

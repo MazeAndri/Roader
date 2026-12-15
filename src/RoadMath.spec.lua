@@ -590,4 +590,21 @@ return function(t: TestTypes.TestContext)
 		local joint = RoadMath.findJoint(openEnd, { segA, newSeg })
 		t.expect(joint ~= nil).toBe(true)
 	end)
+
+	t.test("snapMoveTarget: pulls small sway and vertical drift back to exact zero", function()
+		-- Repro exact live bug: Width=64, Size.X=64.3374 (0.3374 lateral offset)
+		local seg = makeSegment("Straight", Vector3.new(WIDTH + 0.3374, 0, 80), CFrame.identity)
+		local redPos = RoadMath.getEndpoint(seg, "Red").WorldCFrame.Position
+		-- Slight drag keeping 0.3374 X offset and 0.2 Y drift -> must snap both to 0
+		local snapped = RoadMath.snapMoveTarget(seg, "Red", redPos + Vector3.new(0, 0.2, 10))
+		local sol = RoadMath.solveMove(seg, "Red", snapped)
+		t.expect(sol.Size.X).toBe(WIDTH)
+		t.expect(sol.Size.Y).toBe(0)
+		t.expect(sol.Flip).toBe(false)
+
+		-- Intentional large sideways move (10 studs > 1.5 tol) must NOT snap
+		local wide = RoadMath.snapMoveTarget(seg, "Red", Vector3.new(10, 0, 50))
+		local solWide = RoadMath.solveMove(seg, "Red", wide)
+		t.expect(solWide.Size.X > WIDTH + 9).toBe(true)
+	end)
 end
