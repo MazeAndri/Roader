@@ -513,6 +513,20 @@ local function LaneMarkingsPanel(props: {
 				Subject = e(SegmentedTrack, { Children = zoneChips }),
 			})
 			else nil,
+		CenterOddHint = if showZone and activeZone == "Center" and state.LaneCount >= 3 and (state.LaneCount % 2 ~= 0)
+			then e("TextLabel", {
+				Size = UDim2.new(1, 0, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				BackgroundTransparency = 1,
+				TextColor3 = Colors.ACCENT_AMBER,
+				Text = "Odd lane counts (3, 5...) keep the middle lane undivided — use Side for lane dividers.",
+				TextWrapped = true,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				Font = Enum.Font.GothamMedium,
+				TextSize = 11,
+				LayoutOrder = 4,
+			})
+			else nil,
 		SideHint = if showZone and activeZone == "Side" and state.LaneCount <= 2
 			then e("TextLabel", {
 				Size = UDim2.new(1, 0, 0, 0),

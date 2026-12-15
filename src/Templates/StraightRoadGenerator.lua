@@ -536,8 +536,11 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			addBundle(edgeBaseLat, edgeCfg, true)
 		end
 
-		-- 2. Center Marker (sumbu tengah jalan lat = 0)
-		addBundle(0, centerCfg, true)
+		-- 2. Center Marker: hanya digambar di lat = 0 pada jalur genap (2, 4, 6...) atau 1 jalur;
+		-- pada jalur ganjil (3, 5, 7...) posisi lat = 0 adalah badan lajur tengah sehingga tidak boleh dibelah.
+		if not isCenterLaneDrawn or numLanes == 1 then
+			addBundle(0, centerCfg, true)
+		end
 
 		-- 3. Side Marker (pembagi antar lajur untuk Traffic Lanes >= 3)
 		if numLanes >= 3 then

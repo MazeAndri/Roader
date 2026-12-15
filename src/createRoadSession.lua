@@ -182,7 +182,7 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so RoadHelper works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "2.3"
+local ROADER_GEN_VERSION = "2.3.1"
 
 -- Memastikan ProceduralModel memakai generator Roader v2.3 (3 zona marka independen Center/Side/Edge, Kanstin/Curb belang 2 warna, serta Road/Sidewalk Color & Material).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)

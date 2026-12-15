@@ -645,7 +645,10 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				local edgeBase = math.max(0.1, roadHalf - math.min(edgeInsetEff, math.max(0, roadHalf - 0.1)))
 				addBundle(-edgeBase, edgeCfg, true)
 				addBundle(edgeBase, edgeCfg, true)
-				addBundle(0, centerCfg, false)
+				-- Center hanya pada jumlah jalur genap atau 1 jalur; ganjil >= 3 punya lajur tengah utuh di lat = 0
+				if numLanes == 1 or (numLanes % 2 == 0) then
+					addBundle(0, centerCfg, false)
+				end
 				if numLanes >= 3 then
 					if numLanes % 2 == 0 then
 						for i = 1, numLanes / 2 - 1 do
