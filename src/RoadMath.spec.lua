@@ -619,4 +619,19 @@ return function(t: TestTypes.TestContext)
 		t.expect(math.abs(pz45 - expected45) < 1e-3).toBe(true)
 		t.expect(px45 > 60).toBe(true)
 	end)
+
+	t.test("getEndpointThickness and swappedAdjustValues: preserves per-end taper thickness", function()
+		local seg = makeSegment("Straight", Vector3.new(WIDTH, 0, 100), CFrame.identity);
+		(seg.Model :: any).attrs.RoadThickness = 2;
+		(seg.Model :: any).attrs.RoadThicknessBlue = 1
+		local blue, red = RoadMath.getEndpoints(seg)
+		t.expect(RoadMath.getEndpointThickness(blue)).toBe(1)
+		t.expect(RoadMath.getEndpointThickness(red)).toBe(2)
+
+		local swapped = RoadMath.swappedAdjustValues(function(name)
+			return (seg.Model :: any).attrs[name] or 0
+		end)
+		t.expect(swapped.RoadThicknessBlue).toBe(0)
+		t.expect(swapped.RoadThicknessRed).toBe(1)
+	end)
 end

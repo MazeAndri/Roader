@@ -18,6 +18,8 @@ local defaultAttributes = {
 	LaneCount = 1,
 	SidewalkWidth = 0,
 	RoadThickness = 2,
+	RoadThicknessBlue = 0,
+	RoadThicknessRed = 0,
 	SidewalkHeight = 0.6,
 	SidewalkSide = "Both",
 	Guardrail = "None",
@@ -151,6 +153,11 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 
 		local sidewalkWidth = math.max(if type(attributes.SidewalkWidth) == "number" then attributes.SidewalkWidth else 0, 0)
 		local roadThickness = math.clamp(if type(attributes.RoadThickness) == "number" then attributes.RoadThickness else 2, 0.2, 120)
+		local rawThickBlue = attributes.RoadThicknessBlue
+		local rawThickRed = attributes.RoadThicknessRed
+		local thickStart = math.clamp(if type(rawThickBlue) == "number" and rawThickBlue > 0 then rawThickBlue else roadThickness, 0.2, 120)
+		local thickEnd = math.clamp(if type(rawThickRed) == "number" and rawThickRed > 0 then rawThickRed else roadThickness, 0.2, 120)
+		local hasThicknessTaper = math.abs(thickEnd - thickStart) > 1e-4
 		local curbHeight = math.clamp(if type(attributes.SidewalkHeight) == "number" then attributes.SidewalkHeight else 0.6, 0, 8)
 		local sidewalkSide = if type(attributes.SidewalkSide) == "string" then attributes.SidewalkSide else "Both"
 		local guardrail = if type(attributes.Guardrail) == "string" then attributes.Guardrail else "None"
@@ -161,10 +168,11 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local halfWidth = width / 2
 		local roadHalfWidth = halfWidth - sidewalkWidth
 
-		-- Dasar bawah jalan & trotoar sejajar persis dengan posisi Node (y = 0);
-		-- ketebalan `roadThickness` menebal murni ke ATAS (+Y) dari dasar node!
-		local hRoadTop = roadThickness
-		local hSideTop = roadThickness + curbHeight
+		-- sliceCFrames ditempatkan tepat pada permukaan atas aspal (climbY(u) + thickAt(u)),
+		-- sehingga dasar bawah tetap sejajar Node (y = 0) dan transisi ketebalan Blue->Red
+		-- melandai mulus ke ATAS (+Y) secara otomatis bagi marka, kanstin, trotoar, & props.
+		local hRoadTop = 0
+		local hSideTop = curbHeight
 		local edgeLine = roadHalfWidth - EDGE_INSET
 		-- Blue adjustments apply to the start end of the road (u = 0), red to the end
 		-- end (u = 1) — matching the colors of the snapping helper cubes.
@@ -393,6 +401,14 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				+ gradeStartM * (3 * u * u - 4 * u + 1)
 				+ gradeEndM * (3 * u * u - 2 * u)) / totalLen
 		end
+		-- Profil ketebalan smoothstep C1 (turunan 0 di kedua ujung) agar sambungan antar
+		-- segmen beda RoadThickness melandai mulus tanpa patahan/undakan.
+		local function thickAt(u)
+			return thickStart + (thickEnd - thickStart) * (u * u * (3 - 2 * u))
+		end
+		local function thickDeriv(u)
+			return ((thickEnd - thickStart) * (6 * u * (1 - u))) / totalLen
+		end
 
 		-- centre-line (x, z) and horizontal forward (fx, fz) at arc length s
 		local function pathAt(s)
@@ -415,7 +431,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			local x, z, fx, fz = pathAt(s)
 			local u       = s / totalLen
 			local lateral = Vector3.new(fz, 0, -fx)
-			local tangent = Vector3.new(fx, climbDeriv(u), fz).Unit
+			local tangent = Vector3.new(fx, climbDeriv(u) + thickDeriv(u), fz).Unit
 			local up      = tangent:Cross(lateral)
 			local bank = bankAt(u)
 			if bank ~= 0 then
@@ -423,21 +439,22 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				lateral = roll * lateral
 				up = roll * up
 			end
-			return CFrame.fromMatrix(Vector3.new(x, climbY(u), z), lateral, up)
+			return CFrame.fromMatrix(Vector3.new(x, climbY(u) + thickAt(u), z), lateral, up)
 		end
 
 		-- cost LUT over arc length: segmentation driven by direction change (the
-		-- horizontal turn plus any climb pitch, via the 3D tangent) plus twist (bank
+		-- horizontal turn plus any climb/taper pitch, via the 3D tangent) plus twist (bank
 		-- changing along the road), both measured vs MaxAngle.
 		local maxAngle = math.rad(attributes.MaxAngle or 5)
 		local costLut = {}
 		costLut[1] = 0
 		local _, _, p0fx, p0fz = pathAt(0)
-		local prevTan = Vector3.new(p0fx, climbDeriv(0), p0fz).Unit
+		local prevTan = Vector3.new(p0fx, climbDeriv(0) + thickDeriv(0), p0fz).Unit
 		for i = 2, LUT_N + 1 do
 			local s = (i - 1) / LUT_N * totalLen
+			local u = s / totalLen
 			local _, _, fx, fz = pathAt(s)
-			local tan = Vector3.new(fx, climbDeriv(s / totalLen), fz).Unit
+			local tan = Vector3.new(fx, climbDeriv(u) + thickDeriv(u), fz).Unit
 			local twist = math.abs(bankAt((i - 1) / LUT_N) - bankAt((i - 2) / LUT_N))
 			costLut[i] = costLut[i - 1]
 				+ math.acos(math.clamp(tan:Dot(prevTan), -1, 1)) / maxAngle
@@ -461,20 +478,29 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 
 		-- A path with no meaningful direction change (dead straight and flat) has
 		-- nothing to subdivide for; skip the segment floor and emit minimal slices.
-		local innerSliceCount = if totalCost < 0.01
+		local innerSliceCount = if totalCost < 0.01 and not hasThicknessTaper
 			then 1
 			else math.max(1, MIN_SEGMENTS - 2, math.ceil(totalCost) - 1)
+		if hasThicknessTaper then
+			local minT = math.max(math.min(thickStart, thickEnd) * 0.4, 0.12)
+			local taperSlices = math.min(48, math.ceil(math.abs(thickEnd - thickStart) / minT))
+			innerSliceCount = math.max(innerSliceCount, MIN_SEGMENTS - 2, taperSlices)
+		end
 		local totalNumSegments = innerSliceCount + 2
 		local fullCost = totalCost / (innerSliceCount + 1)
 		local sliceCFrames = {}
+		local sliceThicks = {}
 		sliceCFrames[1] = pathSliceCFrameAt(0)
+		sliceThicks[1] = thickAt(0)
 		for i = 0, innerSliceCount do
-			local s = if fullCost > 0
+			local s = if fullCost > 0.01 and not (hasThicknessTaper and totalCost < 0.05)
 				then sForCost(fullCost * (0.5 + i))
 				else (i + 0.5) / (innerSliceCount + 1) * totalLen
 			sliceCFrames[i + 2] = pathSliceCFrameAt(s)
+			sliceThicks[i + 2] = thickAt(s / totalLen)
 		end
 		sliceCFrames[totalNumSegments + 1] = pathSliceCFrameAt(totalLen)
+		sliceThicks[totalNumSegments + 1] = thickAt(1)
 		-- ends need no squaring: the end slices use the exact turned end headings, and
 		-- the climb profile's end pitch is exactly the configured grade (zero by default).
 
@@ -544,6 +570,102 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			end
 			tri(p1, p2, p3, color, material, mVariant, thickness)
 			tri(p1, p3, p4, color, material, mVariant, thickness)
+		end
+		-- Quad dengan dukungan transisi ketebalan mulus (thickA di tepi p1-p2, thickB di tepi p3-p4):
+		-- dasar bawah tetap 100% datar sejajar lantai/Node (0% tembus lantai), atas melandai mulus!
+		local function taperQuad(p1, p2, p3, p4, thickA, thickB, color, material, mVariant)
+			if math.abs(thickB - thickA) < 1e-4 then
+				quad(p1, p2, p3, p4, color, material, mVariant, thickA)
+				return
+			end
+			-- Fast path lurus datar (baik aspal maupun trotoar/kanstin): pakai tinggi aktual dari lantai `bottom`
+			if not hasVerticality
+				and math.abs(p1.Y - p2.Y) < 1e-3
+				and math.abs(p3.Y - p4.Y) < 1e-3 then
+				local actA = p1.Y - bottom
+				local actB = p3.Y - bottom
+				if actA > 0.05 and actB > 0.05 then
+					local eW = Vector3.new(p2.X - p1.X, 0, p2.Z - p1.Z)
+					local eW2 = Vector3.new(p3.X - p4.X, 0, p3.Z - p4.Z)
+					local eL = Vector3.new(p3.X - p2.X, 0, p3.Z - p2.Z)
+					local wLen = eW.Magnitude
+					local lLen = eL.Magnitude
+					if wLen > 1e-4 and lLen > 1e-4
+						and (eW - eW2).Magnitude < 1e-3
+						and math.abs(eW:Dot(eL)) < 1e-3 * wLen * lLen then
+						local hMin = math.min(actA, actB)
+						local hMax = math.max(actA, actB)
+						local dh = hMax - hMin
+						local cx = (p1.X + p2.X + p3.X + p4.X) * 0.25
+						local cz = (p1.Z + p2.Z + p3.Z + p4.Z) * 0.25
+						if dh >= 0.05 then
+							-- 1 Part kotak alas (0..hMin) + 1 WedgePart ramp (hMin..hMax): collider & visual akurat 100%
+							local baseP = createPart(
+								"Fill",
+								color,
+								material,
+								Vector3.new(wLen, hMin, lLen),
+								CFrame.fromMatrix(Vector3.new(cx, bottom + hMin * 0.5, cz), eW / wLen, Vector3.yAxis)
+							)
+							baseP.MaterialVariant = mVariant
+							baseP.Parent = targetContainer
+							-- LookVector (-Z) menunjuk ke ujung RENDAH; BackVector (+Z) ke dinding tinggi
+							local lookDir = if actB > actA then -(eL / lLen) else (eL / lLen)
+							local rightDir = lookDir:Cross(Vector3.yAxis).Unit
+							local w = Instance.new("WedgePart")
+							w.Anchored = true
+							w.TopSurface = SMOOTH
+							w.BottomSurface = SMOOTH
+							w.Name = "Fill"
+							w.Color = color
+							w.Material = material
+							w.MaterialVariant = mVariant
+							w.Size = Vector3.new(wLen, dh, lLen)
+							w.CFrame = CFrame.fromMatrix(
+								Vector3.new(cx, bottom + hMin + dh * 0.5, cz),
+								rightDir,
+								Vector3.yAxis,
+								-lookDir
+							)
+							w.Parent = targetContainer
+							return
+						elseif dh > 1e-4 then
+							-- WedgePart < 0.05 stud terkena inflasi collider 0.05 di Roblox Physics;
+							-- pakai alas inset 0.002 + top slab miring >= 0.055 agar 0% benjol & 0% Z-fighting
+							local baseW = math.max(wLen - 0.004, wLen * 0.99)
+							local baseP = createPart(
+								"Fill",
+								color,
+								material,
+								Vector3.new(baseW, hMin, lLen),
+								CFrame.fromMatrix(Vector3.new(cx, bottom + hMin * 0.5, cz), eW / wLen, Vector3.yAxis)
+							)
+							baseP.MaterialVariant = mVariant
+							baseP.Parent = targetContainer
+							local slabT = math.min(math.max(dh + 0.055, 0.055), math.max(hMin - 0.005, 0.05))
+							quad(p1, p2, p3, p4, color, material, mVariant, slabT)
+							return
+						else
+							quad(p1, p2, p3, p4, color, material, mVariant, actA)
+							return
+						end
+					end
+				end
+			end
+			-- Jalur umum 3D (melengkung/menanjak/miring): alas hMin + tutup atas miring halus
+			local hMin = math.min(thickA, thickB)
+			local hMax = math.max(thickA, thickB)
+			local dh = hMax - hMin
+			local dropA = thickA - hMin
+			local dropB = thickB - hMin
+			quad(
+				p1 - Vector3.new(0, dropA, 0),
+				p2 - Vector3.new(0, dropA, 0),
+				p3 - Vector3.new(0, dropB, 0),
+				p4 - Vector3.new(0, dropB, 0),
+				color, material, mVariant, hMin
+			)
+			quad(p1, p2, p3, p4, color, material, mVariant, math.min(math.max(dh + 0.055, 0.055), math.max(hMin - 0.005, 0.05)))
 		end
 
 		--[[
@@ -678,21 +800,24 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		for segIndex = 1, totalNumSegments do
 			local thisSlice = sliceCFrames[segIndex]
 			local nextSlice = sliceCFrames[segIndex + 1]
+			local thickA = sliceThicks[segIndex]
+			local thickB = sliceThicks[segIndex + 1]
 
 			for boundIndex = 1, #asphaltBoundaries - 1 do
 				local leftEdge = asphaltBoundaries[boundIndex]
 				local rightEdge = asphaltBoundaries[boundIndex + 1]
 				local stripWidth = rightEdge - leftEdge
 				if stripWidth > 0.01 then
-					quad(
+					taperQuad(
 						thisSlice * Vector3.new(leftEdge, hRoadTop, 0),
 						thisSlice * Vector3.new(rightEdge, hRoadTop, 0),
 						nextSlice * Vector3.new(rightEdge, hRoadTop, 0),
 						nextSlice * Vector3.new(leftEdge, hRoadTop, 0),
+						thickA,
+						thickB,
 						roadColor,
 						roadMaterial,
-						roadMaterialVariant,
-						roadThickness
+						roadMaterialVariant
 					)
 				end
 			end
@@ -786,12 +911,13 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					local outerLat = sgn * halfWidth
 					for i = 1, totalNumSegments do
 						local fa, fb = sliceCFrames[i], sliceCFrames[i + 1]
-						quad(
+						taperQuad(
 							fa * Vector3.new(innerLat, hRoadTop, 0),
 							fa * Vector3.new(outerLat, hRoadTop, 0),
 							fb * Vector3.new(outerLat, hRoadTop, 0),
 							fb * Vector3.new(innerLat, hRoadTop, 0),
-							roadColor, roadMaterial, roadMaterialVariant, roadThickness
+							sliceThicks[i], sliceThicks[i + 1],
+							roadColor, roadMaterial, roadMaterialVariant
 						)
 					end
 					continue
@@ -801,18 +927,21 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				if walkSpanAbs > 0.02 then
 					for i = 1, totalNumSegments do
 						local fa, fb = sliceCFrames[i], sliceCFrames[i + 1]
+						local sideTA = sliceThicks[i] + curbHeight
+						local sideTB = sliceThicks[i + 1] + curbHeight
 						for bIdx = 1, #swBounds - 1 do
 							local b0 = sgn * swBounds[bIdx]
 							local b1 = sgn * swBounds[bIdx + 1]
-							quad(
+							taperQuad(
 								fa * Vector3.new(b0, hSideTop, 0),
 								fa * Vector3.new(b1, hSideTop, 0),
 								fb * Vector3.new(b1, hSideTop, 0),
 								fb * Vector3.new(b0, hSideTop, 0),
+								sideTA,
+								sideTB,
 								sidewalkColor,
 								sidewalkMaterial,
-								sidewalkMaterialVariant,
-								sideTotalThick
+								sidewalkMaterialVariant
 							)
 						end
 					end
@@ -845,15 +974,18 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 									local cfA = fa:Lerp(fb, u0)
 									local cfB = fa:Lerp(fb, u1)
 									local col = if (k % 2 == 0) then curbColor1 else curbColor2
-									quad(
+									local curbTA = sliceThicks[i] + (sliceThicks[i + 1] - sliceThicks[i]) * u0 + curbHeight
+									local curbTB = sliceThicks[i] + (sliceThicks[i + 1] - sliceThicks[i]) * u1 + curbHeight
+									taperQuad(
 										cfA * Vector3.new(curbInnerLat, hSideTop, 0),
 										cfA * Vector3.new(curbOuterLat, hSideTop, 0),
 										cfB * Vector3.new(curbOuterLat, hSideTop, 0),
 										cfB * Vector3.new(curbInnerLat, hSideTop, 0),
+										curbTA,
+										curbTB,
 										col,
 										curbMaterial,
-										"",
-										sideTotalThick
+										""
 									)
 									emittedCurb += 1
 									if emittedCurb >= 450 then
@@ -871,15 +1003,16 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					else
 						for i = 1, totalNumSegments do
 							local fa, fb = sliceCFrames[i], sliceCFrames[i + 1]
-							quad(
+							taperQuad(
 								fa * Vector3.new(curbInnerLat, hSideTop, 0),
 								fa * Vector3.new(curbOuterLat, hSideTop, 0),
 								fb * Vector3.new(curbOuterLat, hSideTop, 0),
 								fb * Vector3.new(curbInnerLat, hSideTop, 0),
+								sliceThicks[i] + curbHeight,
+								sliceThicks[i + 1] + curbHeight,
 								curbColor1,
 								curbMaterial,
-								"",
-								sideTotalThick
+								""
 							)
 						end
 					end
@@ -1320,7 +1453,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					local slopeA = fa:VectorToWorldSpace(Vector3.new(sgn * cosA, -sinA, 0)) * BLEND_LENGTH
 					local slopeB = fb:VectorToWorldSpace(Vector3.new(sgn * cosA, -sinA, 0)) * BLEND_LENGTH
 
-					if hasVerticality then
+					if hasVerticality or hasThicknessTaper then
 						-- Climbing road: the skirt surface twists along the climb, so draw it as
 						-- quads that follow the slice frames, like the road surface does. Adjacent
 						-- quads share their slice edges exactly, so no gaps open at the joints.

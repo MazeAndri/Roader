@@ -109,6 +109,17 @@ return function(plugin: Plugin, panel: DockWidgetPluginGui, buttonClicked: Signa
 						session.SetSegmentAttribute(name, value)
 					end
 				end,
+				SetNodeThickness = function(value: number): number?
+					if session then
+						return session.SetNodeThickness(value)
+					end
+					return value
+				end,
+				SmoothTaperJoint = function()
+					if session then
+						session.SmoothTaperJoint()
+					end
+				end,
 				SetLaneMarkings = function(mode: string)
 					if session then
 						session.SetLaneMarkings(mode)

@@ -115,6 +115,8 @@ export type SelectionState = {
 	LaneCount: number,
 	LaneWidth: number,
 	RoadThickness: number,
+	NodeThickness: number,
+	PartnerThickness: number?,
 	SidewalkWidth: number,
 	SidewalkHeight: number,
 	SidewalkSide: string,
@@ -196,7 +198,7 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so RoadHelper works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "2.6.1"
+local ROADER_GEN_VERSION = "2.7.0"
 
 -- Memastikan ProceduralModel memakai generator Roader v2.4 (3 zona marka Center/Side/Edge, Kanstin/Curb belang 2 warna, Trotoar Marker + Nat Beton, serta Road/Sidewalk Color & Material).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
@@ -246,6 +248,9 @@ local GEOMETRY_ATTRIBUTES = {
 	AdjustRedDir = true,
 	AdjustRedGrade = true,
 	AdjustRedBank = true,
+	-- Ketebalan per-ujung (taper) tidak disalin mentah; segmen baru mewarisi tebal ujung sumber
+	RoadThicknessBlue = true,
+	RoadThicknessRed = true,
 	-- Intersection lane layout (translated onto LaneCount/LaneWidth when
 	-- extending an intersection end, not copied directly)
 	LaneCountX = true,
@@ -647,6 +652,40 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		end
 	end
 
+	local function setEndThicknessAttribute(model: Model, id: RoadMath.EndpointId, value: number)
+		local name = RoadMath.thicknessAttributeName(id)
+		if name == "" then
+			return
+		end
+		local current = model:GetAttribute(name)
+		if current ~= value and not (current == nil and value == 0) then
+			model:SetAttribute(name, value)
+		end
+	end
+
+	-- Mengatur ketebalan efektif pada 1 ujung segmen Straight/Curve sambil menjaga ketebalan ujung seberangnya
+	-- tetap utuh, dan merapikan atribut (override = 0) saat kedua ujung sama tebal.
+	local function setEndpointEffectiveThickness(segment: RoadMath.SegmentInfo, id: RoadMath.EndpointId, newThick: number)
+		if segment.Kind == "Intersection" then
+			return
+		end
+		local model = segment.Model
+		local clamped = math.clamp(newThick, 0.2, 120)
+		local farId: RoadMath.EndpointId = if id == "Blue" then "Red" else "Blue"
+		local farEnd = RoadMath.getEndpoint(segment, farId)
+		local farThick = RoadMath.getEndpointThickness(farEnd)
+		local baseThick = math.clamp((model:GetAttribute("RoadThickness") :: number?) or 2, 0.2, 120)
+		ensureRoaderGenerator(model, segment.Kind)
+		if math.abs(farThick - clamped) < 1e-3 then
+			model:SetAttribute("RoadThickness", clamped)
+			setEndThicknessAttribute(model, "Blue", 0)
+			setEndThicknessAttribute(model, "Red", 0)
+		else
+			local overrideVal = if math.abs(clamped - baseThick) < 1e-3 then 0 else clamped
+			setEndThicknessAttribute(model, id, overrideVal)
+		end
+	end
+
 	-- Simpan/pulihkan sudut dalam bentuk nilai efektif (ruang dunia) agar tetap
 	-- akurat meskipun segmen mengalami Flip atau SwapEnds selama drag.
 	local function captureEffectiveAdjust(ref: EndpointRef): { [RoadMath.AdjustAxis]: number }
@@ -702,6 +741,14 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			setAdjustAttribute(ref.Model, ref.Id, "Grade", RoadMath.clampGrade(matching.Grade / RoadMath.flipFactor(info, "Grade")))
 			setAdjustAttribute(ref.Model, ref.Id, "Bank", RoadMath.clampBank(matching.Bank))
 		end
+		-- Otomatis samakan ketebalan ujung jalan yang menempel ke mate agar transisi ketebalan mulus (taper)
+		local mateThick = RoadMath.getEndpointThickness(mate)
+		local baseThick = math.clamp((ref.Model:GetAttribute("RoadThickness") :: number?) or 2, 0.2, 120)
+		local thickOverride = if math.abs(mateThick - baseThick) < 1e-3 then 0 else mateThick
+		if thickOverride > 0 then
+			ensureRoaderGenerator(ref.Model, info.Kind)
+		end
+		setEndThicknessAttribute(ref.Model, ref.Id, thickOverride)
 	end
 
 	-- A road end joined to one of an intersection's exits, and which exit
@@ -804,6 +851,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 	-- intersection's other connected roads follow its exits.
 	local moveTargets: { EndpointRef } = {}
 	local moveOriginalAdjust: { [RoadMath.AdjustAxis]: number }? = nil
+	local moveOriginalEndThickness: number? = nil
 	local moveWasSnapped = false
 	local moveIntersection: {
 		Model: Model,
@@ -815,6 +863,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 	local function startMove()
 		moveTargets = {}
 		moveOriginalAdjust = nil
+		moveOriginalEndThickness = nil
 		moveWasSnapped = false
 		moveIntersection = nil
 		local selected = getSelectedEndpoint()
@@ -824,6 +873,8 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		table.insert(moveTargets, { Model = selected.Segment.Model, Id = selected.Id })
 		if selected.Segment.Kind ~= "Intersection" then
 			moveOriginalAdjust = captureEffectiveAdjust(moveTargets[1])
+			local tAttr = selected.Segment.Model:GetAttribute(RoadMath.thicknessAttributeName(selected.Id))
+			moveOriginalEndThickness = if typeof(tAttr) == "number" then tAttr else 0
 		end
 		local partner = getPartnerEndpoint()
 		if partner and partner.Segment.Kind == "Intersection" then
@@ -912,9 +963,12 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				alignEndFaceToMate(dragged, snapMate)
 				moveWasSnapped = true
 			elseif moveWasSnapped then
-				-- Hanya pulihkan sudut awal saat lepas dari snap agar kompensasi
+				-- Hanya pulihkan sudut & ketebalan ujung awal saat lepas dari snap agar kompensasi
 				-- Flip / SwapEnds dari applySolution tidak tertimpa saat drag normal.
 				restoreEffectiveAdjust(dragged, moveOriginalAdjust)
+				if moveOriginalEndThickness ~= nil then
+					setEndThicknessAttribute(dragged.Model, dragged.Id, moveOriginalEndThickness)
+				end
 				moveWasSnapped = false
 			end
 		end
@@ -924,6 +978,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 	local function endMove()
 		moveTargets = {}
 		moveOriginalAdjust = nil
+		moveOriginalEndThickness = nil
 		moveWasSnapped = false
 		moveIntersection = nil
 		finishRecording()
@@ -1063,6 +1118,10 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				newModel:SetAttribute(name, value)
 			end
 		end
+		-- Warisi ketebalan efektif di ujung yang diperpanjang agar sambungan baru langsung rata 100%
+		newModel:SetAttribute("RoadThickness", RoadMath.getEndpointThickness(openEnd))
+		newModel:SetAttribute("RoadThicknessBlue", 0)
+		newModel:SetAttribute("RoadThicknessRed", 0)
 		if openEnd.Segment.Kind == "Intersection" then
 			-- Translate the extended end's lane layout onto the road's
 			-- lane attributes
@@ -1142,6 +1201,8 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				newModel:SetAttribute(name, value)
 			end
 		end
+		-- Warisi ketebalan efektif ujung jalan sumber agar perempatan langsung rata tanpa anak tangga
+		newModel:SetAttribute("RoadThickness", RoadMath.getEndpointThickness(openEnd))
 		local laneCount = sourceModel:GetAttribute("LaneCount")
 		local laneWidth = sourceModel:GetAttribute("LaneWidth")
 		newModel:SetAttribute("LaneCountZ", laneCount or 2)
@@ -1275,6 +1336,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				addDragWasSnapped = true
 			elseif addDragWasSnapped then
 				restoreEffectiveAdjust(ref, addDragOriginalAdjust)
+				setEndThicknessAttribute(ref.Model, ref.Id, 0)
 				addDragWasSnapped = false
 			end
 		end
@@ -1971,6 +2033,8 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			LaneCount = (m:GetAttribute("LaneCount" .. laneAxisSuffix) :: number?) or 1,
 			LaneWidth = (m:GetAttribute("LaneWidth" .. laneAxisSuffix) :: number?) or 16,
 			RoadThickness = (m:GetAttribute("RoadThickness") :: number?) or 2,
+			NodeThickness = RoadMath.getEndpointThickness(selected),
+			PartnerThickness = if partner then RoadMath.getEndpointThickness(partner) else nil,
 			SidewalkWidth = (m:GetAttribute("SidewalkWidth") :: number?) or 0,
 			SidewalkHeight = (m:GetAttribute("SidewalkHeight") :: number?) or 0.6,
 			SidewalkSide = (m:GetAttribute("SidewalkSide") :: string?) or "Both",
@@ -2032,6 +2096,63 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		ensureRoaderGenerator(selected.Segment.Model, selected.Segment.Kind)
 		if selected.Segment.Kind == "Intersection" and name == "IntersectionAngle" and typeof(value) == "number" then
 			applyIntersectionAngleAndSize(selected.Segment.Model, value)
+		elseif name == "RoadThickness" and typeof(value) == "number" then
+			local clamped = math.clamp(value, 0.2, 120)
+			local model = selected.Segment.Model
+			model:SetAttribute("RoadThickness", clamped)
+			if selected.Segment.Kind == "Intersection" then
+				-- Sesuaikan ujung semua jalan yang terhubung ke perempatan agar menanjak/menurun mulus
+				if connections then
+					for _, conn in connections do
+						local rInfo = RoadMath.getSegmentInfo(conn.Ref.Model)
+						if rInfo and rInfo.Kind ~= "Intersection" then
+							setEndpointEffectiveThickness(rInfo, conn.Ref.Id, clamped)
+							pcall(function()
+								(conn.Ref.Model :: any):ForceGeneration()
+							end)
+						end
+					end
+				end
+			else
+				-- Auto-taper: jika salah satu ujung terhubung ke segmen dengan tebal berbeda, pertahankan
+				-- ujung tersebut sejajar partner agar tercipta ramp mulus (bukan anak tangga tajam).
+				local blueEnd = RoadMath.getEndpoint(selected.Segment, "Blue")
+				local redEnd = RoadMath.getEndpoint(selected.Segment, "Red")
+				local pBlue = partnerOfEndpoint(blueEnd)
+				local pRed = partnerOfEndpoint(redEnd)
+				local tBlue = if pBlue then RoadMath.getEndpointThickness(pBlue) else nil
+				local tRed = if pRed then RoadMath.getEndpointThickness(pRed) else nil
+				local diffBlue = tBlue ~= nil and math.abs(tBlue - clamped) >= 1e-3
+				local diffRed = tRed ~= nil and math.abs(tRed - clamped) >= 1e-3
+
+				if diffBlue and diffRed then
+					-- Kedua ujung terhubung ke partner yang berbeda tebal: jika partner bukan Intersection,
+					-- biarkan segmen tengah ini jadi tebal baru dan partner menanjak halus menemuinya.
+					local blueIsIx = pBlue ~= nil and pBlue.Segment.Kind == "Intersection"
+					local redIsIx = pRed ~= nil and pRed.Segment.Kind == "Intersection"
+					if not blueIsIx and pBlue then
+						setEndThicknessAttribute(model, "Blue", 0)
+						setEndpointEffectiveThickness(pBlue.Segment, pBlue.Id, clamped)
+						pcall(function()
+							(pBlue.Segment.Model :: any):ForceGeneration()
+						end)
+					else
+						setEndThicknessAttribute(model, "Blue", tBlue :: number)
+					end
+					if not redIsIx and pRed then
+						setEndThicknessAttribute(model, "Red", 0)
+						setEndpointEffectiveThickness(pRed.Segment, pRed.Id, clamped)
+						pcall(function()
+							(pRed.Segment.Model :: any):ForceGeneration()
+						end)
+					else
+						setEndThicknessAttribute(model, "Red", tRed :: number)
+					end
+				else
+					setEndThicknessAttribute(model, "Blue", if diffBlue then (tBlue :: number) else 0)
+					setEndThicknessAttribute(model, "Red", if diffRed then (tRed :: number) else 0)
+				end
+			end
 		else
 			selected.Segment.Model:SetAttribute(name, value)
 		end
@@ -2042,6 +2163,102 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			-- Geometry-affecting attributes (like the intersection angle)
 			-- move the exits; keep the joined roads sealed
 			reseatConnectedEnds(selected.Segment.Model, connections)
+		end
+		finishRecording()
+		updateDragger()
+		changeSignal:Fire()
+	end
+
+	-- Mengatur ketebalan khusus pada Node yang sedang dipilih (membuat transisi taper mulus pada
+	-- segmen ini, dan ikut menyelaraskan ujung partner jika node adalah sambungan/perempatan).
+	function session.SetNodeThickness(value: number): number?
+		local selected = getSelectedEndpoint()
+		if not selected then
+			return nil
+		end
+		local clamped = math.clamp(value, 0.2, 120)
+		local partner = getPartnerEndpoint()
+		beginRecording("Set Node Thickness")
+		if selected.Segment.Kind == "Intersection" then
+			local connections = collectIntersectionConnections(selected.Segment)
+			ensureRoaderGenerator(selected.Segment.Model, "Intersection")
+			selected.Segment.Model:SetAttribute("RoadThickness", clamped)
+			pcall(function()
+				(selected.Segment.Model :: any):ForceGeneration()
+			end)
+			for _, conn in connections do
+				local rInfo = RoadMath.getSegmentInfo(conn.Ref.Model)
+				if rInfo and rInfo.Kind ~= "Intersection" then
+					setEndpointEffectiveThickness(rInfo, conn.Ref.Id, clamped)
+					pcall(function()
+						(conn.Ref.Model :: any):ForceGeneration()
+					end)
+				end
+			end
+		else
+			setEndpointEffectiveThickness(selected.Segment, selected.Id, clamped)
+			pcall(function()
+				(selected.Segment.Model :: any):ForceGeneration()
+			end)
+			if partner then
+				if partner.Segment.Kind == "Intersection" then
+					local connections = collectIntersectionConnections(partner.Segment)
+					ensureRoaderGenerator(partner.Segment.Model, "Intersection")
+					partner.Segment.Model:SetAttribute("RoadThickness", clamped)
+					pcall(function()
+						(partner.Segment.Model :: any):ForceGeneration()
+					end)
+					for _, conn in connections do
+						if conn.Ref.Model ~= selected.Segment.Model then
+							local rInfo = RoadMath.getSegmentInfo(conn.Ref.Model)
+							if rInfo and rInfo.Kind ~= "Intersection" then
+								setEndpointEffectiveThickness(rInfo, conn.Ref.Id, clamped)
+								pcall(function()
+									(conn.Ref.Model :: any):ForceGeneration()
+								end)
+							end
+						end
+					end
+				else
+					setEndpointEffectiveThickness(partner.Segment, partner.Id, clamped)
+					pcall(function()
+						(partner.Segment.Model :: any):ForceGeneration()
+					end)
+				end
+			end
+		end
+		finishRecording()
+		updateDragger()
+		changeSignal:Fire()
+		return clamped
+	end
+
+	-- Tombol 1-klik untuk menghaluskan sambungan lama yang beda tebal (mis. 1 st bertemu 2 st):
+	-- melandaikan ujung segmen terpilih agar rata dengan ketebalan partner di sambungan.
+	function session.SmoothTaperJoint()
+		local selected = getSelectedEndpoint()
+		local partner = getPartnerEndpoint()
+		if not selected or not partner then
+			return
+		end
+		local selThick = RoadMath.getEndpointThickness(selected)
+		local partThick = RoadMath.getEndpointThickness(partner)
+		if math.abs(selThick - partThick) < 1e-3 then
+			return
+		end
+		beginRecording("Smooth Taper Joint")
+		if selected.Segment.Kind == "Intersection" then
+			if partner.Segment.Kind ~= "Intersection" then
+				setEndpointEffectiveThickness(partner.Segment, partner.Id, selThick)
+				pcall(function()
+					(partner.Segment.Model :: any):ForceGeneration()
+				end)
+			end
+		else
+			setEndpointEffectiveThickness(selected.Segment, selected.Id, partThick)
+			pcall(function()
+				(selected.Segment.Model :: any):ForceGeneration()
+			end)
 		end
 		finishRecording()
 		updateDragger()
@@ -2628,6 +2845,14 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		local carved = 0
 		for _, model in targets do
 			local roadThick = math.clamp((model:GetAttribute("RoadThickness") :: number?) or 2, 0.2, 120)
+			local thickB = model:GetAttribute("RoadThicknessBlue")
+			local thickR = model:GetAttribute("RoadThicknessRed")
+			if typeof(thickB) == "number" and thickB > 0 then
+				roadThick = math.max(roadThick, math.clamp(thickB, 0.2, 120))
+			end
+			if typeof(thickR) == "number" and thickR > 0 then
+				roadThick = math.max(roadThick, math.clamp(thickR, 0.2, 120))
+			end
 			local curbH = math.clamp((model:GetAttribute("SidewalkHeight") :: number?) or 0.6, 0, 8)
 			local genFolder = model:FindFirstChild("Generated")
 			if not genFolder then
@@ -2643,6 +2868,10 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 					local spanB: number
 					local topCF: CFrame
 					if child:IsA("WedgePart") then
+						if math.abs(cf.UpVector.Y) >= math.abs(cf.RightVector.Y) then
+							-- Upright taper ramp WedgePart: base Part di bawahnya sudah menangani area yang sama
+							continue
+						end
 						upDir = if cf.RightVector.Y >= 0 then cf.RightVector else -cf.RightVector
 						spanA = sz.Y + 3
 						spanB = sz.Z + 3

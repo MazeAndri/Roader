@@ -240,6 +240,24 @@ function RoadMath.intersectionPinExtents(wZ: number, wX: number, angleDeg: numbe
 	return pinX, pinZ
 end
 
+-- Ketebalan aktual (stud) pada sebuah endpoint: mendukung transisi mulus
+-- per-ujung (RoadThicknessBlue / RoadThicknessRed) dengan fallback ke RoadThickness.
+function RoadMath.thicknessAttributeName(id: EndpointId): string
+	return "RoadThickness" .. (if id == "Blue" then "Blue" else "Red")
+end
+
+function RoadMath.getEndpointThickness(endpoint: Endpoint): number
+	local base = math.clamp(getNumberAttribute(endpoint.Segment.Model, "RoadThickness", 2), 0.2, 120)
+	if endpoint.Segment.Kind == "Intersection" then
+		return base
+	end
+	local perEnd = getNumberAttribute(endpoint.Segment.Model, RoadMath.thicknessAttributeName(endpoint.Id), 0)
+	if perEnd > 0 then
+		return math.clamp(perEnd, 0.2, 120)
+	end
+	return base
+end
+
 -- The endpoint ids a segment has
 function RoadMath.endpointIds(segment: SegmentInfo): { EndpointId }
 	if segment.Kind == "Intersection" then
@@ -471,6 +489,8 @@ function RoadMath.swappedAdjustValues(get: (name: string) -> number): { [string]
 		AdjustRedDir = get("AdjustBlueDir"),
 		AdjustRedGrade = -get("AdjustBlueGrade"),
 		AdjustRedBank = -get("AdjustBlueBank"),
+		RoadThicknessBlue = get("RoadThicknessRed"),
+		RoadThicknessRed = get("RoadThicknessBlue"),
 	}
 end
 

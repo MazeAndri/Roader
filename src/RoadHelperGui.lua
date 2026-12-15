@@ -757,13 +757,25 @@ local function SizingPanel(props: {
 	SelectionState: createRoadSession.SelectionState,
 	SetSizing: (name: string, value: number) -> (),
 	SetSegmentAttribute: (name: string, value: any) -> (),
+	SetNodeThickness: (value: number) -> number?,
+	SmoothTaperJoint: () -> (),
 	LayoutOrder: number?,
 })
 	local state = props.SelectionState
 	if state.Kind == "none" then
 		return nil :: any
 	end
-	local isIntersection = (state :: any).SegmentKind == "Intersection"
+	local s = state :: any
+	local isIntersection = s.SegmentKind == "Intersection"
+	local nodeThick: number = s.NodeThickness or s.RoadThickness or 2
+	local partnerThick: number? = s.PartnerThickness
+	local hasJointThicknessMismatch = state.Kind == "closed"
+		and partnerThick ~= nil
+		and math.abs(nodeThick - partnerThick) > 0.01
+	local function fmtThick(n: number): string
+		local r = math.round(n * 100) / 100
+		return tostring(r)
+	end
 
 	return e(SubPanel, {
 		Title = "Sizing",
@@ -805,13 +817,13 @@ local function SizingPanel(props: {
 		}),
 		RoadThicknessInput = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Upward solid thickness (+Y) of the road and side paths, measured from the bottom node.",
+				HelpRichText = "Upward solid thickness (+Y) of the road from the bottom node. Automatically tapers smoothly when joined to a segment with different thickness.",
 			}),
 			LayoutOrder = 3,
 			Subject = e(NumberInput, {
 				Label = "Road Thickness",
 				Unit = "st",
-				Value = (state :: any).RoadThickness,
+				Value = s.RoadThickness,
 				ValueEntered = function(value: number): number?
 					local thick = math.clamp(value, 0.2, 120)
 					props.SetSegmentAttribute("RoadThickness", thick)
@@ -819,16 +831,54 @@ local function SizingPanel(props: {
 				end,
 			}),
 		}),
+		NodeThicknessInput = if not isIntersection
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Thickness (+Y) right at this selected node. Changing it creates a smooth ramp (taper) along this segment while keeping the bottom flat.",
+				}),
+				LayoutOrder = 4,
+				Subject = e(NumberInput, {
+					Label = "Node Thickness",
+					Unit = "st",
+					Value = nodeThick,
+					ValueEntered = function(value: number): number?
+						local thick = math.clamp(value, 0.2, 120)
+						return props.SetNodeThickness(thick)
+					end,
+				}),
+			})
+			else nil,
+		SmoothTaperButton = if hasJointThicknessMismatch
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Eliminates the height step at this joint by smoothly tapering this segment's end from "
+						.. fmtThick(partnerThick :: number)
+						.. " st to "
+						.. fmtThick(s.RoadThickness or nodeThick)
+						.. " st while keeping the bottom anchored at the node.",
+				}),
+				LayoutOrder = 5,
+				Subject = e(OperationButton, {
+					Text = "Smooth Taper (" .. fmtThick(nodeThick) .. " → " .. fmtThick(partnerThick :: number) .. " st)",
+					Color = Colors.ACCENT_BLUE,
+					HoverColor = Colors.ACCENT_BLUE_HOVER,
+					TextColor = Colors.TEXT_PRIMARY,
+					Disabled = false,
+					Height = 26,
+					OnClick = props.SmoothTaperJoint,
+				}),
+			})
+			else nil,
 		CornerRadiusInput = if isIntersection
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "The corner curve radius of the intersection.",
 				}),
-				LayoutOrder = 4,
+				LayoutOrder = 6,
 				Subject = e(NumberInput, {
 					Label = "Corner Radius",
 					Unit = "st",
-					Value = (state :: any).CornerRadius,
+					Value = s.CornerRadius,
 					ValueEntered = function(value: number): number?
 						local radius = math.max(value, 0)
 						props.SetSizing("CornerRadius", radius)
@@ -842,11 +892,11 @@ local function SizingPanel(props: {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "Width of the zebra crosswalks in front of the stop lines. Zero removes them.",
 				}),
-				LayoutOrder = 5,
+				LayoutOrder = 7,
 				Subject = e(NumberInput, {
 					Label = "Crosswalk Width",
 					Unit = "st",
-					Value = (state :: any).CrossingWidth,
+					Value = s.CrossingWidth,
 					ValueEntered = function(value: number): number?
 						local width = math.max(value, 0)
 						props.SetSizing("CrossingWidth", width)
@@ -1636,6 +1686,8 @@ local function RoadHelperGui(props: {
 	LevelSegment: () -> (),
 	SetBlend: (value: boolean) -> (),
 	SetSegmentAttribute: (name: string, value: any) -> (),
+	SetNodeThickness: (value: number) -> number?,
+	SmoothTaperJoint: () -> (),
 	SetLaneMarkings: (mode: string) -> (),
 	SetSizing: (name: string, value: number) -> (),
 	SnapToTerrain: () -> (),
@@ -1690,6 +1742,8 @@ local function RoadHelperGui(props: {
 			SelectionState = props.SelectionState,
 			SetSizing = props.SetSizing,
 			SetSegmentAttribute = props.SetSegmentAttribute,
+			SetNodeThickness = props.SetNodeThickness,
+			SmoothTaperJoint = props.SmoothTaperJoint,
 			LayoutOrder = nextOrder(),
 		}),
 		SidewalkPanel = e(SidewalkPanel, {
