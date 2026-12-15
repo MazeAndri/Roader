@@ -609,8 +609,10 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 
 		------------------------------------------------------------------------
 		-- 3. BALOK GIRDER BAWAH DEK (UNDER-DECK GIRDERS)
+		-- Dilewati saat Support Pillars = Arch agar dinding bata/beton arch naik penuh mulus sampai Y = 0!
 		------------------------------------------------------------------------
-		local girderDepth = math.clamp(1.2 + width * 0.025, 1.4, 3.2)
+		local isArchViaduct = pillarStyle == "Arch"
+		local girderDepth = if isArchViaduct then 0 else math.clamp(1.2 + width * 0.025, 1.4, 3.2)
 		local girderLen = math.max(length - 1.0, 2)
 		local girderColor = bridgeStructColor:Lerp(Color3.fromRGB(36, 40, 46), 0.28)
 		local beamCount = math.clamp(math.floor(width / 16) + 1, 2, 5)
@@ -620,51 +622,55 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			local frac = if beamCount == 1 then 0.5 else b / (beamCount - 1)
 			local bx = -outerBeamX + frac * (2 * outerBeamX)
 			table.insert(beamXs, bx)
-			local web = createPart(
-				"BridgeGirder",
-				girderColor,
-				bridgeStructMat,
-				Vector3.new(1.1, girderDepth, girderLen),
-				CFrame.new(bx, bottom - girderDepth * 0.5, 0)
-			)
-			web.Parent = targetContainer
-			-- Sayap bawah (bottom flange) untuk gaya Girder agar tampak seperti balok I-beam asli
-			if bridgeStyle == "Girder" then
-				local flange = createPart(
-					"BridgeGirderFlange",
+			if not isArchViaduct then
+				local web = createPart(
+					"BridgeGirder",
 					girderColor,
 					bridgeStructMat,
-					Vector3.new(2.0, 0.34, girderLen),
-					CFrame.new(bx, bottom - girderDepth + 0.17, 0)
+					Vector3.new(1.1, girderDepth, girderLen),
+					CFrame.new(bx, bottom - girderDepth * 0.5, 0)
 				)
-				flange.Parent = targetContainer
+				web.Parent = targetContainer
+				-- Sayap bawah (bottom flange) untuk gaya Girder agar tampak seperti balok I-beam asli
+				if bridgeStyle == "Girder" then
+					local flange = createPart(
+						"BridgeGirderFlange",
+						girderColor,
+						bridgeStructMat,
+						Vector3.new(2.0, 0.34, girderLen),
+						CFrame.new(bx, bottom - girderDepth + 0.17, 0)
+					)
+					flange.Parent = targetContainer
+				end
 			end
 		end
 
-		-- Fascia tepi bawah dek + balok diafragma melintang tiap ~16 stud
-		local fasciaH = girderDepth * 0.72
-		for _, sgn in { -1, 1 } do
-			local fascia = createPart(
-				"BridgeFascia",
-				bridgeStructColor,
-				bridgeStructMat,
-				Vector3.new(0.85, fasciaH, girderLen),
-				CFrame.new(sgn * (halfWidth - 0.425), bottom - fasciaH * 0.5, 0)
-			)
-			fascia.Parent = targetContainer
-		end
+		-- Fascia tepi bawah dek + balok diafragma melintang tiap ~16 stud (khusus non-Arch viaduct)
+		if not isArchViaduct then
+			local fasciaH = girderDepth * 0.72
+			for _, sgn in { -1, 1 } do
+				local fascia = createPart(
+					"BridgeFascia",
+					bridgeStructColor,
+					bridgeStructMat,
+					Vector3.new(0.85, fasciaH, girderLen),
+					CFrame.new(sgn * (halfWidth - 0.425), bottom - fasciaH * 0.5, 0)
+				)
+				fascia.Parent = targetContainer
+			end
 
-		local crossCount = math.clamp(math.floor(girderLen / 16), 2, 48)
-		for i = 0, crossCount do
-			local zPos = -girderLen * 0.5 + (i / crossCount) * girderLen
-			local cross = createPart(
-				"BridgeCrossBeam",
-				girderColor,
-				bridgeStructMat,
-				Vector3.new(math.max(width - 1.2, 2), girderDepth * 0.62, 0.85),
-				CFrame.new(0, bottom - girderDepth * 0.52, zPos)
-			)
-			cross.Parent = targetContainer
+			local crossCount = math.clamp(math.floor(girderLen / 16), 2, 48)
+			for i = 0, crossCount do
+				local zPos = -girderLen * 0.5 + (i / crossCount) * girderLen
+				local cross = createPart(
+					"BridgeCrossBeam",
+					girderColor,
+					bridgeStructMat,
+					Vector3.new(math.max(width - 1.2, 2), girderDepth * 0.62, 0.85),
+					CFrame.new(0, bottom - girderDepth * 0.52, zPos)
+				)
+				cross.Parent = targetContainer
+			end
 		end
 
 		------------------------------------------------------------------------
@@ -815,7 +821,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			return bestH
 		end
 
-		if bridgeStyle == "Girder" then
+		if bridgeStyle == "Girder" and not isArchViaduct then
 			-- Coping bawah tepi dek (di bawah Y = 0, sejajar persis di dalam ±halfWidth agar 0% menonjol di sambungan jalan!)
 			local copingH = 0.55
 			for _, sgn in { -1, 1 } do
@@ -1363,16 +1369,46 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				end
 			end
 
-			-- Gaya Arch Viaduct: abutment ujung padat (terisi penuh rata sampai ujung jembatan seperti Foto 3!)
-			-- + pilar tengah + lengkungan mulus + list busur 100% WedgePart mitered (0% Cylinder, 0% takikan!)
+			-- Gaya Arch Viaduct: dinding & abutment penuh selebar dek (archW = width, naik penuh ke Y = 0),
+			-- lis batu Cornice menutupi sisi samping dek/trotoar, serta busur & impost trim batu bersih tanpa tekstur miring!
 			if pillarStyle == "Arch" then
 				local pierThick = math.clamp(pillarWidth, 2.0, math.min(pillarSpacing * 0.42, 18))
 				local halfPierT = pierThick * 0.5
-				local archW = math.max(width - 1.2, 4)
-				local yCrown = bottom - girderDepth
-				local archTrimColor = pillarColor:Lerp(Color3.fromRGB(235, 238, 242), 0.16)
-				local ringDepth = 0.36
-				local ringH = 0.62
+				local archW = width
+				local yCrown = bottom
+				local isTiledMat = pillarMat == Enum.Material.Brick
+					or pillarMat == Enum.Material.Cobblestone
+					or pillarMat == Enum.Material.WoodPlanks
+					or pillarMat == Enum.Material.Slate
+				local trimMat = if isTiledMat then Enum.Material.Concrete else pillarMat
+				local archTrimColor = pillarColor:Lerp(Color3.fromRGB(228, 224, 218), 0.22)
+				local stoneAccentColor = pillarColor:Lerp(Color3.fromRGB(168, 165, 160), 0.24)
+				local ringDepth = 0.24
+				local ringH = 0.65
+
+				-- Lis pinggir batu bertingkat (Cornice) sepanjang jembatan: menyatukan parapet, sisi trotoar, & dinding arch!
+				for _, sgn in { -1, 1 } do
+					local topY = sideTopY(sgn) + 0.06
+					local upperBotY = bottom - 0.55
+					local upperH = math.max(topY - upperBotY, 0.6)
+					local corniceTop = createPart(
+						"BridgeArchCornice",
+						archTrimColor,
+						trimMat,
+						Vector3.new(0.28, upperH, length),
+						CFrame.new(sgn * (halfWidth + 0.14), upperBotY + upperH * 0.5, 0)
+					)
+					corniceTop.Parent = targetContainer
+					local subH = 0.36
+					local corniceSub = createPart(
+						"BridgeArchCorniceSub",
+						stoneAccentColor,
+						trimMat,
+						Vector3.new(0.16, subH, length),
+						CFrame.new(sgn * (halfWidth + 0.08), upperBotY - subH * 0.5, 0)
+					)
+					corniceSub.Parent = targetContainer
+				end
 
 				-- Pastikan minimal 2 titik tumpuan (kiri & kanan) agar jembatan pendek pun tetap punya 1 lengkungan penuh + 2 ujung padat!
 				local archPierZs: { number } = {}
@@ -1386,20 +1422,21 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				end
 
 				-- Hitung 1 tinggi springline bersama agar semua lengkungan & pelat impost bertemu 0.000 st
+				-- dan puncak busur tetap punya jarak rapi di bawah cornice (-0.91 st)!
 				local bayClearSpan = math.max(math.abs(archPierZs[2] - archPierZs[1]) - pierThick, 2.0)
 				local minAvailAll = math.huge
 				for idx = 1, #archPierZs do
 					local hAt = nearestPillarHeight(archPierZs[idx])
-					local av = math.max(hAt - girderDepth - 2.6, 2.0)
+					local av = math.max(hAt - 2.8, 2.0)
 					if av < minAvailAll then
 						minAvailAll = av
 					end
 				end
 				if minAvailAll == math.huge then
-					minAvailAll = math.max(pillarHeight - girderDepth - 2.6, 2.0)
+					minAvailAll = math.max(pillarHeight - 2.8, 2.0)
 				end
-				local sharedRise = math.clamp(bayClearSpan * 0.34, 2.0, math.max(minAvailAll * 0.68, 2.0))
-				local sharedCrownT = math.min(1.5, sharedRise * 0.24)
+				local sharedRise = math.clamp(bayClearSpan * 0.36, 2.4, math.max(minAvailAll * 0.70, 2.4))
+				local sharedCrownT = math.max(math.min(sharedRise * 0.22, 2.6), 2.0)
 				local sharedEffRise = math.max(sharedRise - sharedCrownT, 1.2)
 				local sharedYSpring = yCrown - sharedCrownT - sharedEffRise
 
@@ -1413,7 +1450,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					local yBot = bottom - pH
 					local avail = yCrown - yBot
 					if avail <= 1.2 then
-						local padH = math.max(pH - girderDepth * 0.2, 0.8)
+						local padH = math.max(pH, 0.8)
 						local pad = createPart(blockName, pillarColor, pillarMat, Vector3.new(archW, padH, zLen), CFrame.new(0, bottom - padH * 0.5, zMid))
 						pad.Parent = targetContainer
 						return
@@ -1429,27 +1466,27 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					)
 					shaft.Parent = targetContainer
 
-					local impostH = math.min(0.95, math.max(avail * 0.06, 0.45))
+					local impostH = math.min(0.95, math.max(avail * 0.055, 0.45))
 					if sharedYSpring - impostH > yBot + footH + 0.4 then
-						local impZ0 = z0 - 0.45 * padLeft
-						local impZ1 = z1 + 0.45 * padRight
+						local impZ0 = z0 - 0.42 * padLeft
+						local impZ1 = z1 + 0.42 * padRight
 						local impost = createPart(
 							"BridgeArchImpost",
-							footingColor,
-							pillarMat,
-							Vector3.new(archW + 1.0, impostH, impZ1 - impZ0),
+							archTrimColor,
+							trimMat,
+							Vector3.new(archW + 0.7, impostH, impZ1 - impZ0),
 							CFrame.new(0, sharedYSpring + 0.06 - impostH * 0.5, (impZ0 + impZ1) * 0.5)
 						)
 						impost.Parent = targetContainer
 					end
 
-					local ftZ0 = z0 - 0.9 * padLeft
-					local ftZ1 = z1 + 0.9 * padRight
+					local ftZ0 = z0 - 0.75 * padLeft
+					local ftZ1 = z1 + 0.75 * padRight
 					local foot = createPart(
 						"BridgePillarFooting",
-						footingColor,
-						pillarMat,
-						Vector3.new(archW + 2.2, footH, ftZ1 - ftZ0),
+						stoneAccentColor,
+						trimMat,
+						Vector3.new(archW + 1.5, footH, ftZ1 - ftZ0),
 						CFrame.new(0, yBot + footH * 0.5, (ftZ0 + ftZ1) * 0.5)
 					)
 					foot.Parent = targetContainer
@@ -1477,7 +1514,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				local rightPillarH = nearestPillarHeight(archPierZs[#archPierZs])
 				emitArchSolidBlock(archPierZs[#archPierZs] - halfPierT, halfZ, rightPillarH, "BridgeAbutment", 1, 0)
 
-				-- Helper 2 WedgePart membentuk 1 segitiga presisi di ruang 3D (tanpa Cylinder, tanpa celah miter!)
+				-- Helper 2 WedgePart membentuk 1 segitiga presisi di ruang 3D (trim batu bersih, 0% Cylinder, 0% takikan!)
 				local function emitArchRingTri(pa: Vector3, pb: Vector3, pc: Vector3, thickness: number)
 					local a2, b2, c2 = pa, pb, pc
 					local ab, ac, bc = b2 - a2, c2 - a2, c2 - b2
@@ -1509,7 +1546,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						w.BottomSurface = SMOOTH
 						w.Name = "BridgeArchRing"
 						w.Color = archTrimColor
-						w.Material = pillarMat
+						w.Material = trimMat
 						w.Size = Vector3.new(thickness, height, depth)
 						w.CFrame = CFrame.fromMatrix(pos, rx, up, vz)
 						w.Parent = targetContainer
@@ -1518,7 +1555,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					emitW((a2 + c2) * 0.5, -right, -back, math.abs(ac:Dot(back)))
 				end
 
-				-- 2) Lengkungan penuh antar setiap pasangan pilar/abutment (24..36 segmen + list busur 100% WedgePart mitered!)
+				-- 2) Lengkungan penuh antar setiap pasangan pilar/abutment (24..36 segmen + list busur trim batu 100% WedgePart!)
 				for idx = 1, #archPierZs - 1 do
 					local zA = archPierZs[idx] + halfPierT
 					local zB = archPierZs[idx + 1] - halfPierT
@@ -1539,7 +1576,6 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							local iy = sharedYSpring + sharedEffRise * sinT
 							ptsZ[k + 1] = iz
 							ptsY[k + 1] = iy
-							-- Normal keluar elips (tegak lurus kurva ke arah dinding spandrel)
 							local nzRaw = -sharedEffRise * cosT
 							local nyRaw = halfSpan * sinT
 							local nLen = math.sqrt(nzRaw * nzRaw + nyRaw * nyRaw)
@@ -1603,11 +1639,11 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 								rect.Parent = targetContainer
 							end
 
-							-- List busur trapesium mitered (I0-I1-O1-O0 -> 2 segitiga WedgePart presisi: 0% Cylinder, 0% takikan, 0% Z-fighting!)
+							-- List busur trapesium mitered persis di luar ±halfWidth (0% Z-fighting dengan dinding bata!)
 							local oz0, oy0 = outZ[s], outY[s]
 							local oz1, oy1 = outZ[s + 1], outY[s + 1]
 							for _, sgn in { -1, 1 } do
-								local rx = sgn * (archW * 0.5 + ringDepth * 0.5 - 0.04)
+								local rx = sgn * (halfWidth + ringDepth * 0.5)
 								local pI0 = Vector3.new(rx, y0, z0)
 								local pI1 = Vector3.new(rx, y1, z1)
 								local pO1 = Vector3.new(rx, oy1, oz1)
