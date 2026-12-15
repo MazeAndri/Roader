@@ -1,60 +1,53 @@
-# Roader — Procedural Road, Bridge & Sidewalk Builder for Roblox Studio
+<p align="center">
+  <img src="assets/roader_icon_store_512.png" alt="Roader Icon" width="128" />
+</p>
 
-Plugin **Roblox Studio** untuk membangun jalan lurus, tikungan/tanjakan, persimpangan T/X, dan jembatan sipil secara prosedural dengan kontrol gizmo 3D presisi.
+# Roader
 
-> **Credits & Attribution**: Roader dibangun di atas fondasi open-source berlisensi **MIT** dari [`stravant/roblox-roadhelper`](https://github.com/stravant/roblox-roadhelper) *(Copyright 2025 Mark Langen `@stravant`)* dengan penambahan & perombakan besar-besaran pada generator jalan, jembatan (`BridgeRoad`), ketebalan jalan, trotoar, marka, alat terrain, dan antarmuka UI Obsidian.
+A procedural road, bridge, and sidewalk builder plugin for **Roblox Studio**.
 
----
+Built by **Andri Hermawan** (`@Andri_Hermawan2` on Roblox · [`@MazeAndri`](https://github.com/MazeAndri) on GitHub) from Indonesia, expanding upon the MIT-licensed [`stravant/roblox-roadhelper`](https://github.com/stravant/roblox-roadhelper) foundation by Mark Langen (`@stravant`).
 
-## Prasyarat Penting (Roblox Studio)
-Roader menggunakan instance **`ProceduralModel`** milik Roblox Studio. Pastikan fitur Beta **`ProceduralModel`** (atau *Procedural Models*) sudah aktif di menu **File → Beta Features** di Roblox Studio sebelum memakai plugin ini.
+## Requirements
 
----
+Roader relies on Roblox Studio's **`ProceduralModel`** instance. Before using the plugin, make sure **Procedural Models** is enabled under **File → Beta Features** in Roblox Studio.
 
-## Fitur Utama & Peningkatan Orisinal Roader
-- **4 Tipe Segmen Prosedural**:
-  - **`StraightRoad`**: Jalan lurus hemat part (`Part` kotak + dukungan tanjakan & *thickness taper*).
-  - **`CurveRoad`**: Jalan lengkung, tanjakan, dan *banking* halus berbasis `WedgePart` rapat tanpa celah & tanpa Z-fighting.
-  - **`RoadIntersection`**: Persimpangan T & X otomatis lengkap dengan sudut trotoar melengkung, marka tepi, dan auto-sizing sudut miring.
-  - **`BridgeRoad`**: Segmen jembatan terkunci rata & lurus dengan 4 gaya struktur atas (`Girder`, `Truss`, `Arch`, `CableStayed`) serta 3 gaya pilar sipil (`Pier` bulat/kotak + `PierCap` meruncing + `Bearing`, `Cutwater` sungai + `Pile Cap`, dan `Arch` viaduct bata/batu penuh dengan *mitered arch ring*, abutmen ujung rata, dan *stone cornice*).
-- **Gizmo & Presisi Transformasi**:
-  - Gizmo 3D `DraggerFramework` (panah Move RGB, cincin Rotate, tombol Extend Lurus/Lengkung/Persimpangan/Jembatan, *drag-to-extend*, dan *auto-snap joint*).
-  - **`Auto Snap Straight`** magnet + tombol 1-klik `Snap Straight` / `Level`.
-  - **`Node Position (X, Y, Z)`** untuk input koordinat tepat & simetri presisi.
-- **Ketebalan Jalan & Smooth Taper**:
-  - `Road Thickness` hingga 120 studs dengan jangkar dasar konsisten (`Y = 0` di bawah jalan, menebal ke atas) + tombol **`Smooth Taper`** C1 untuk menyambung mulus dua segmen berbeda ketebalan.
-- **Sidewalk & Marka Modular**:
-  - Trotoar lengkap (`Both`/`Left`/`Right`, kanstin 2 warna, `Tile Joints`, dan `Sidewalk Marker`).
-  - Marka `Center` / `Side` / `Edge` independen dengan kontrol `Dash Length` & `Dash Gap`, plus `Guardrail` dan `Auto Props` (`Lamp` / `Bollard`).
-- **Terrain & Produksi Tools**:
-  - **`Snap Node to Terrain`**, **`Carve & Fill Terrain`** *(otomatis melindungi area bawah jembatan agar tidak tertimbun)*, dan **`Bake Roads`** menjadi `Model` statis ringan siap produksi.
-- **UI Obsidian Studio**: Panel bertema gelap modern dengan kartu collapsible, tab rapi, dan tooltip bantuan terpadu.
+## What Roader Adds
 
----
+- **Four procedural segment types:**
+  - `StraightRoad` — lightweight single-part straight road geometry with grade and thickness-taper support.
+  - `CurveRoad` — smooth curved, graded, and banked road decks built from tight seam-free wedges.
+  - `RoadIntersection` — automatic T and X junctions with curved sidewalk corners, continuous edge markings, and skewed-angle auto-sizing.
+  - `BridgeRoad` — flat-locked bridge spans with four superstructure styles (`Girder`, `Truss`, `Arch`, `CableStayed`) and three civil pillar styles (`Pier` with tapered pier caps and bearings, `Cutwater` river wall piers with pile caps, and masonry `Arch` viaducts with mitered wedge arch rings, flush end abutments, and stone cornices).
+- **Precision handles & alignment:** 3D `DraggerFramework` handles, live drag-to-extend, joint auto-snapping, `Auto Snap Straight`, 1-click `Snap Straight` / `Level`, and exact `Node Position (X, Y, Z)` editing.
+- **Solid thickness & smooth tapering:** Bottom-anchored `Road Thickness` (up to 120 studs, growing upward from `Y = 0`) plus 1-click `Smooth Taper` to blend mismatched thicknesses cleanly across connected joints.
+- **Sidewalks, markings & props:** Configurable left/right/both sidewalks with two-tone striped curbs, tile joints, sidewalk markers, independent `Center` / `Side` / `Edge` lane markings with dash sizing, guardrails, and roadside props (`Lamp`, `Bollard`).
+- **Terrain & production tools:** `Snap Node to Terrain`, bridge-aware `Carve & Fill Terrain` (never fills dirt beneath bridges), and `Bake Roads` to convert procedural segments into static `Model`s ready for live places.
 
-## Instalasi & Build Lokal
-### Cara 1 — Dari Roblox Creator Store *(Gratis)*
-Cari **Roader** di Roblox Creator Store dan klik **Install** *(gratis)*.
+## Installation
 
-### Cara 2 — Build Lokal dari Source GitHub
+### Roblox Creator Store (Free)
+Install **Roader** directly for free from the Roblox Creator Store.
+
+### Build Locally from Source
 ```powershell
 python build_plugin.py
 ```
-Skrip otomatis mem-build `build/Roader.rbxmx` (termasuk notice lisensi `Src/ThirdPartyLicenses`) dan menyalinnya ke `%LOCALAPPDATA%\Roblox\Plugins\Roader.rbxmx`. Tutup lalu buka ulang Place di Roblox Studio agar plugin aktif di tab **Plugins**.
+This packages `build/Roader.rbxmx` (including `Src/ThirdPartyLicenses`) and copies it straight into `%LOCALAPPDATA%\Roblox\Plugins\Roader.rbxmx`. Reopen your place in Roblox Studio to load the plugin under the **Plugins** tab.
 
----
+## License & Attribution
 
-## Lisensi & Aturan Pemakaian
-Lihat detail lengkap di [LICENSE](LICENSE) (juga dibundel otomatis di dalam `Roader.rbxmx` pada `Src/ThirdPartyLicenses`):
-- ✅ **Boleh untuk game Roblox komersial**: Semua jalan, jembatan, trotoar, dan hasil *bake* yang kamu buat memakai Roader adalah **100% milikmu** dan bebas dipakai di game Roblox berbayar / bermonetisasi.
-- ✅ **Boleh edit & modifikasi**: Kamu bebas mengunduh source code dari GitHub, mempelajari, memodifikasi, dan meng-upgrade Roader untuk pemakaian pribadi maupun tim.
-- ❌ **Tidak boleh dijual ulang**: Fitur & modifikasi orisinal Roader tidak boleh dijual ulang, dikemas ulang sebagai plugin berbayar, atau di-reupload ke Roblox Creator Store / marketplace lain tanpa izin tertulis dari pembuat.
-- 📜 **Lisensi Open-Source Asli Tetap Utuh**: Seluruh bagian yang berasal dari `stravant/roblox-roadhelper` serta paket pihak ketiga (`DraggerFramework`, `React-Lua`, `GoodSignal`, `Promise`, `Roact`) tetap berada di bawah lisensi MIT / Apache 2.0 aslinya.
+See [LICENSE](LICENSE) for the full text (also bundled inside every `.rbxmx` build at `Src/ThirdPartyLicenses`).
 
----
+- **Commercial Roblox games allowed:** Everything you generate or bake with Roader belongs 100% to you and may be used in monetized Roblox experiences without restriction.
+- **Free to modify:** You may download, study, edit, and upgrade Roader from this repository for personal or internal studio use.
+- **No reselling / re-uploading:** Roader's original additions and builds may not be resold or re-uploaded as a plugin on the Roblox Creator Store or other marketplaces without written permission.
+- **Upstream credits:** Original code derived from [`stravant/roblox-roadhelper`](https://github.com/stravant/roblox-roadhelper) (Copyright 2025 Mark Langen `@stravant`) and bundled packages (`DraggerFramework`, `GoodSignal`, `React-Lua`, `Promise`, `Roact`) remain under their respective MIT and Apache 2.0 licenses.
 
-## Support Pengembangan Roader *(Opsional)*
-Roader dibagikan **gratis** agar semua developer Roblox bisa membangun map dan jembatan dengan cepat. Jika plugin ini membantu proyekmu dan kamu ingin mendukung pengembangan fitur selanjutnya:
-- **Global (USD / EUR / PayPal / Card):** *(isi link Ko-fi kamu di sini)*
-- **Indonesia (IDR / QRIS / E-Wallet):** *(isi link Mayar / Trakteer / Saweria kamu di sini)*
-- **Roblox (Tip 50 Robux):** *(isi link Gamepass / Donation Place Roblox kamu di sini)*
+## Support (Optional)
+
+Roader is free for everyone. If it saves you time on your builds and you want to support future updates from Indonesia:
+
+- **Global (USD / Card / PayPal):** *(add your Ko-fi link here)*
+- **Indonesia (IDR / QRIS / E-Wallet):** *(add your Mayar / Trakteer / Saweria link here)*
+- **Roblox (50 Robux Tip):** *(add your Roblox Tip Jar Gamepass link here)*

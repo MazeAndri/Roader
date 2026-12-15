@@ -1,18 +1,20 @@
 --!strict
 --[[
-	ThirdPartyLicenses: Dibundel langsung ke dalam Roader.rbxmx agar seluruh notice
-	hak cipta lisensi MIT (@stravant, Roblox/jsdotlua, Eryn L. K.) dan Apache 2.0
-	(Roact) selalu ikut terbawa di setiap salinan distribusi plugin sesuai syarat MIT.
+	ThirdPartyLicenses: Dibundel ke dalam Roader.rbxmx agar notice lisensi Roader,
+	MIT (@stravant, Roblox/jsdotlua, Eryn L. K.), dan Apache 2.0 (Roact) selalu
+	ikut terbawa pada setiap salinan plugin yang didistribusikan.
 ]]
 
 local ThirdPartyLicenses = {}
 
 ThirdPartyLicenses.ROADER_LICENSE = [[
-Roader Original Additions & Modifications — Copyright (c) 2026 Andri (Roader)
-Free for personal & commercial Roblox games/maps (all generated/baked geometry
-belongs 100% to the map creator). Free to modify for personal/team use.
-Reselling or re-uploading Roader as a plugin on the Creator Store or external
-marketplaces without prior written permission is not permitted.
+Copyright (c) 2026 Andri Hermawan (Roblox: @Andri_Hermawan2 | GitHub: @MazeAndri)
+
+Roader original additions and modifications are free to use in personal and
+commercial Roblox experiences (all generated and baked geometry belongs 100%
+to the map creator) and free to modify for personal or internal team use.
+Reselling or re-uploading Roader as a plugin on the Roblox Creator Store or
+external marketplaces without prior written permission is not permitted.
 ]]
 
 ThirdPartyLicenses.STRAVANT_ROADHELPER_MIT = [[
