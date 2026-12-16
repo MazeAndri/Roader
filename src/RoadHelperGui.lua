@@ -813,14 +813,23 @@ local function RoadSurfacePanel(props: {
 end
 
 local LANE_MARKING_MODES = { "None", "Parts", "Textured" }
-local MARKING_ZONES = { "Center", "Side", "Edge" }
+local MARKING_ZONES = { "Center", "Side", "Edge", "Zebra" }
 local ZONE_STYLES = { "Off", "Solid", "Dashed" }
+local ZEBRA_MODES = {
+	{ Id = "Off", Label = "Off" },
+	{ Id = "Node", Label = "Node" },
+	{ Id = "Center", Label = "Center" },
+	{ Id = "BothEnds", Label = "Both" },
+}
+local ZEBRA_IX_MODES = { "Off", "On" }
+local STOP_LINE_MODES = { "Off", "Full", "Left", "Right" }
 
--- Kartu konfigurasi 3 zona marka independen (Center / Side / Edge)
+-- Kartu konfigurasi 4 zona marka independen (Center / Side / Edge / Zebra Cross)
 local function LaneMarkingsPanel(props: {
 	SelectionState: createRoadSession.SelectionState,
 	SetLaneMarkings: (mode: string) -> (),
 	SetSegmentAttribute: (name: string, value: any) -> (),
+	SetSizing: (name: string, value: number) -> (),
 	LayoutOrder: number?,
 })
 	local activeZone, setActiveZone = React.useState("Center")
@@ -829,6 +838,8 @@ local function LaneMarkingsPanel(props: {
 		return nil :: any
 	end
 	local s = state :: any
+	local isIntersection = s.SegmentKind == "Intersection"
+	local isZebra = activeZone == "Zebra"
 	local current = if not s.HaveLaneMarkings
 		then "None"
 		elseif state.TextureLaneMarkings then "Textured"
@@ -858,7 +869,7 @@ local function LaneMarkingsPanel(props: {
 		})
 	end
 
-	local prefix = activeZone
+	local prefix = if isZebra then "Edge" else activeZone
 	local zoneStyle = (s[prefix .. "MarkStyle"] :: string?) or "Solid"
 	local zoneColor = (s[prefix .. "MarkColor"] :: Color3?) or Color3.fromRGB(220, 220, 218)
 	local zoneMaterial = (s[prefix .. "MarkMaterial"] :: Enum.Material?) or Enum.Material.Sand
@@ -879,9 +890,74 @@ local function LaneMarkingsPanel(props: {
 		})
 	end
 
+	-- State khusus tab Zebra Cross / Crosswalk
+	local selectedEndId: string = if s.EndpointId == "Blue" then "Blue" else "Red"
+	local otherEndId: string = if selectedEndId == "Blue" then "Red" else "Blue"
+	local cwMode: string = (s.CrosswalkMode :: string?) or "Off"
+	local ixCrossW: number = (s.CrossingWidth :: number?) or 0
+	local cwEnabled = if isIntersection then (ixCrossW > 0) else (cwMode ~= "Off")
+	local cwOnOppositeEnd = (not isIntersection) and (cwMode == otherEndId)
+	local cwLength: number = if isIntersection then ixCrossW else ((s.CrosswalkLength :: number?) or 10)
+	local cwStripeW: number = (s.CrosswalkStripeWidth :: number?) or 2
+	local cwStripeGap: number = (s.CrosswalkStripeGap :: number?) or 2
+	local cwOffset: number = (s.CrosswalkOffset :: number?) or 0
+	local cwStopMode: string = (s.CrosswalkStopMode :: string?) or "Right"
+	local cwStopGap: number = (s.CrosswalkStopGap :: number?) or 4.5
+	local cwStopW: number = (s.CrosswalkStopWidth :: number?) or 1.4
+	local cwColor: Color3 = (s.CrosswalkColor :: Color3?) or Color3.fromRGB(238, 238, 236)
+	local cwMaterial: Enum.Material = (s.CrosswalkMaterial :: Enum.Material?) or Enum.Material.Sand
+
+	local stopModeChips: { [string]: any } = {}
+	for index, sm in STOP_LINE_MODES do
+		stopModeChips[sm] = e(ChipForToggle, {
+			Text = sm,
+			IsCurrent = cwStopMode == sm,
+			LayoutOrder = index,
+			OnClick = function()
+				props.SetSegmentAttribute("CrosswalkStopMode", sm)
+			end,
+		})
+	end
+
+	local zebraModeChips: { [string]: any } = {}
+	if isIntersection then
+		for index, zm in ZEBRA_IX_MODES do
+			zebraModeChips[zm] = e(ChipForToggle, {
+				Text = zm,
+				IsCurrent = (zm == "On") == cwEnabled,
+				LayoutOrder = index,
+				OnClick = function()
+					if zm == "On" then
+						props.SetSizing("CrossingWidth", if ixCrossW > 0 then ixCrossW else 10)
+					else
+						props.SetSizing("CrossingWidth", 0)
+					end
+				end,
+			})
+		end
+	else
+		for index, item in ZEBRA_MODES do
+			local isCur = if item.Id == "Node"
+				then cwMode == selectedEndId
+				else cwMode == item.Id
+			zebraModeChips[item.Id] = e(ChipForToggle, {
+				Text = item.Label,
+				IsCurrent = isCur,
+				LayoutOrder = index,
+				OnClick = function()
+					local target = if item.Id == "Node" then selectedEndId else item.Id
+					props.SetSegmentAttribute("CrosswalkMode", target)
+				end,
+			})
+		end
+	end
+
 	local showZone = current ~= "None"
-	local zoneEnabled = showZone and zoneStyle ~= "Off"
+	local showLineZone = showZone and not isZebra
+	local showZebraZone = showZone and isZebra
+	local zoneEnabled = showLineZone and zoneStyle ~= "Off"
 	local isDashed = zoneEnabled and zoneStyle == "Dashed"
+	local zebraDetails = showZebraZone and (cwEnabled or isIntersection)
 
 	return e(SubPanel, {
 		Title = "Road Markings",
@@ -898,20 +974,21 @@ local function LaneMarkingsPanel(props: {
 			Subject = e(SegmentedTrack, { Children = modeChips }),
 		}),
 		ZoneLabel = if showZone
-			then e(FieldSubLabel, { Text = "Marker Zone (Center / Side / Edge)", LayoutOrder = 2 })
+			then e(FieldSubLabel, { Text = "Marker Zone (Center / Side / Edge / Zebra)", LayoutOrder = 2 })
 			else nil,
 		ZoneTabs = if showZone
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "\u{2022} <b>Center</b>: center road line."
 						.. "\n\u{2022} <b>Side</b>: lane dividers between traffic lanes (active when Traffic Lanes >= 3)."
-						.. "\n\u{2022} <b>Edge</b>: outer shoulder lines near the side path / curb.",
+						.. "\n\u{2022} <b>Edge</b>: outer shoulder lines near the side path / curb."
+						.. "\n\u{2022} <b>Zebra</b>: pedestrian zebra crosswalk stripes & stop lines (automatically clips center/lane lines).",
 				}),
 				LayoutOrder = 3,
 				Subject = e(SegmentedTrack, { Children = zoneChips }),
 			})
 			else nil,
-		CenterOddHint = if showZone and activeZone == "Center" and state.LaneCount >= 3 and (state.LaneCount % 2 ~= 0)
+		CenterOddHint = if showLineZone and activeZone == "Center" and state.LaneCount >= 3 and (state.LaneCount % 2 ~= 0)
 			then e("TextLabel", {
 				Size = UDim2.new(1, 0, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
@@ -925,7 +1002,7 @@ local function LaneMarkingsPanel(props: {
 				LayoutOrder = 4,
 			})
 			else nil,
-		SideHint = if showZone and activeZone == "Side" and state.LaneCount <= 2
+		SideHint = if showLineZone and activeZone == "Side" and state.LaneCount <= 2
 			then e("TextLabel", {
 				Size = UDim2.new(1, 0, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
@@ -939,10 +1016,10 @@ local function LaneMarkingsPanel(props: {
 				LayoutOrder = 4,
 			})
 			else nil,
-		StyleLabel = if showZone
+		StyleLabel = if showLineZone
 			then e(FieldSubLabel, { Text = activeZone .. " Style", LayoutOrder = 5 })
 			else nil,
-		StyleRow = if showZone
+		StyleRow = if showLineZone
 			then e(SegmentedTrack, { Children = styleChips, LayoutOrder = 6 })
 			else nil,
 		LinesInput = if zoneEnabled
@@ -1065,6 +1142,199 @@ local function LaneMarkingsPanel(props: {
 				}),
 			})
 			else nil,
+
+		-- TAB 4: ZEBRA CROSS / CROSSWALK
+		ZebraPlacementLabel = if showZebraZone
+			then e(FieldSubLabel, {
+				Text = if isIntersection then "Intersection Crosswalk" else "Zebra Cross Placement",
+				LayoutOrder = 14,
+			})
+			else nil,
+		ZebraPlacementRow = if showZebraZone
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = if isIntersection
+						then "Enables zebra crosswalks in front of each stop bar on this intersection."
+						else "\u{2022} <b>Node</b>: places a zebra crosswalk at the currently selected end."
+							.. "\n\u{2022} <b>Center</b>: mid-block crosswalk at the middle of this road."
+							.. "\n\u{2022} <b>Both</b>: places crosswalks at both ends.",
+				}),
+				LayoutOrder = 15,
+				Subject = e(SegmentedTrack, { Children = zebraModeChips }),
+			})
+			else nil,
+		ZebraOppositeHint = if showZebraZone and cwOnOppositeEnd
+			then e("TextLabel", {
+				Size = UDim2.new(1, 0, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				BackgroundTransparency = 1,
+				TextColor3 = Colors.ACCENT_AMBER,
+				Text = "Crosswalk is on the opposite node — click Node to move here, or Both.",
+				TextWrapped = true,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				Font = Enum.Font.GothamMedium,
+				TextSize = 11,
+				LayoutOrder = 16,
+			})
+			else nil,
+		ZebraLengthInput = if showZebraZone and cwEnabled
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Length of the zebra crosswalk along the road in studs.",
+				}),
+				LayoutOrder = 17,
+				Subject = e(NumberInput, {
+					Label = "Length",
+					Unit = "st",
+					Value = cwLength,
+					ValueEntered = function(value: number): number?
+						local len = math.clamp(value, 2, 40)
+						if isIntersection then
+							props.SetSizing("CrossingWidth", len)
+						else
+							props.SetSegmentAttribute("CrosswalkLength", len)
+						end
+						return len
+					end,
+				}),
+			})
+			else nil,
+		ZebraOffsetInput = if showZebraZone and cwEnabled and not isIntersection
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Shifts the crosswalk position along the road in studs (positive moves inward from ends, or shifts Center along the road).",
+				}),
+				LayoutOrder = 18,
+				Subject = e(NumberInput, {
+					Label = "Offset",
+					Unit = "st",
+					Value = cwOffset,
+					ValueEntered = function(value: number): number?
+						local off = math.clamp(value, -250, 250)
+						props.SetSegmentAttribute("CrosswalkOffset", off)
+						return off
+					end,
+				}),
+			})
+			else nil,
+		ZebraStripeWInput = if showZebraZone and cwEnabled
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Width of each zebra stripe in studs.",
+				}),
+				LayoutOrder = 19,
+				Subject = e(NumberInput, {
+					Label = "Stripe Width",
+					Unit = "st",
+					Value = cwStripeW,
+					ValueEntered = function(value: number): number?
+						local w = math.clamp(value, 0.4, 8)
+						props.SetSegmentAttribute("CrosswalkStripeWidth", w)
+						return w
+					end,
+				}),
+			})
+			else nil,
+		ZebraStripeGapInput = if showZebraZone and cwEnabled
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Empty gap between consecutive zebra stripes in studs.",
+				}),
+				LayoutOrder = 20,
+				Subject = e(NumberInput, {
+					Label = "Stripe Gap",
+					Unit = "st",
+					Value = cwStripeGap,
+					ValueEntered = function(value: number): number?
+						local g = math.clamp(value, 0.4, 8)
+						props.SetSegmentAttribute("CrosswalkStripeGap", g)
+						return g
+					end,
+				}),
+			})
+			else nil,
+		ZebraStopLineLabel = if zebraDetails
+			then e(FieldSubLabel, { Text = "Stop Line (Off / Full / Left LHD / Right RHD)", LayoutOrder = 21 })
+			else nil,
+		ZebraStopLineRow = if zebraDetails
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "\u{2022} <b>Off</b>: no stop line."
+						.. "\n\u{2022} <b>Full</b>: full-width bar (ideal for 1-way / single-lane roads)."
+						.. "\n\u{2022} <b>Left</b>: left-hand drive (Indonesia / Japan / UK) approaching half only (staggered on Center)."
+						.. "\n\u{2022} <b>Right</b>: right-hand drive (US / EU) approaching half only (staggered on Center).",
+				}),
+				LayoutOrder = 22,
+				Subject = e(SegmentedTrack, { Children = stopModeChips }),
+			})
+			else nil,
+		ZebraStopGapInput = if zebraDetails and cwStopMode ~= "Off"
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Distance between the crosswalk edge and the stop line in studs.",
+				}),
+				LayoutOrder = 23,
+				Subject = e(NumberInput, {
+					Label = "Stop Gap",
+					Unit = "st",
+					Value = cwStopGap,
+					ValueEntered = function(value: number): number?
+						local g = math.clamp(value, 0.5, 30)
+						props.SetSegmentAttribute("CrosswalkStopGap", g)
+						return g
+					end,
+				}),
+			})
+			else nil,
+		ZebraStopWInput = if zebraDetails and cwStopMode ~= "Off"
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Thickness of the stop line in studs.",
+				}),
+				LayoutOrder = 24,
+				Subject = e(NumberInput, {
+					Label = "Stop Width",
+					Unit = "st",
+					Value = cwStopW,
+					ValueEntered = function(value: number): number?
+						local w = math.clamp(value, 0.4, 6)
+						props.SetSegmentAttribute("CrosswalkStopWidth", w)
+						return w
+					end,
+				}),
+			})
+			else nil,
+		ZebraColorPicker = if zebraDetails
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Color of the zebra stripes & stop line (white standard, yellow school zone, etc.).",
+				}),
+				LayoutOrder = 25,
+				Subject = e(ColorInput, {
+					Label = "Color",
+					Value = cwColor,
+					Swatches = MARKING_SWATCHES,
+					ValueChanged = function(c: Color3)
+						props.SetSegmentAttribute("CrosswalkColor", c)
+					end,
+				}),
+			})
+			else nil,
+		ZebraMaterialPicker = if zebraDetails
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Material of the zebra crosswalk & stop line.",
+				}),
+				LayoutOrder = 26,
+				Subject = e(MaterialInput, {
+					Label = "Material",
+					Value = cwMaterial,
+					ValueChanged = function(mat: Enum.Material)
+						props.SetSegmentAttribute("CrosswalkMaterial", mat)
+					end,
+				}),
+			})
+			else nil,
 	})
 end
 
@@ -1072,6 +1342,7 @@ local SIDE_MODES = { "Both", "Left", "Right" }
 local SIDEWALK_TABS = { "General", "Curb", "Marker" }
 local SIDEWALK_ALIGNS = { "Inner", "Center", "Outer" }
 local CURB_STYLES = { "Off", "Solid", "Striped" }
+local TAPER_STYLES = { "Smooth", "Linear" }
 local GUARDRAIL_MODES = { "None", "Left", "Right", "Both" }
 local PROP_MODES = {
 	{ Id = "None", Label = "None" },
@@ -1085,6 +1356,9 @@ local function SizingPanel(props: {
 	SetSegmentAttribute: (name: string, value: any) -> (),
 	SetNodeThickness: (value: number) -> number?,
 	SmoothTaperJoint: () -> (),
+	SetNodeLayout: (field: "LaneCount" | "LaneWidth" | "SidewalkWidth", value: number) -> number?,
+	SmoothWidthTaperJoint: () -> (),
+	ResetWidthTaper: () -> (),
 	LayoutOrder: number?,
 })
 	local state = props.SelectionState
@@ -1093,15 +1367,65 @@ local function SizingPanel(props: {
 	end
 	local s = state :: any
 	local isIntersection = s.SegmentKind == "Intersection"
-	local isFixedThickness = isIntersection or s.SegmentKind == "Bridge"
+	local isFixedSegment = isIntersection or s.SegmentKind == "Bridge"
+	local partnerIsFixed = s.OtherSegmentKind == "Intersection" or s.OtherSegmentKind == "Bridge"
+	local canTaperJoint = (not isFixedSegment) or (not partnerIsFixed)
+
 	local nodeThick: number = s.NodeThickness or s.RoadThickness or 2
 	local partnerThick: number? = s.PartnerThickness
 	local hasJointThicknessMismatch = state.Kind == "closed"
+		and canTaperJoint
 		and partnerThick ~= nil
 		and math.abs(nodeThick - partnerThick) > 0.01
-	local function fmtThick(n: number): string
+
+	local nodeLanes: number = s.NodeLaneCount or state.LaneCount
+	local nodeLaneW: number = s.NodeLaneWidth or state.LaneWidth
+	local nodeSwW: number = s.NodeSidewalkWidth or state.SidewalkWidth
+	local nodeTotalW: number = s.NodeTotalWidth or (nodeLanes * nodeLaneW + 2 * nodeSwW)
+	local partnerLanes: number? = s.PartnerLaneCount
+	local partnerLaneW: number? = s.PartnerLaneWidth
+	local partnerSwW: number? = s.PartnerSidewalkWidth
+	local partnerTotalW: number? = s.PartnerTotalWidth
+	local hasJointWidthMismatch = state.Kind == "closed"
+		and canTaperJoint
+		and partnerLanes ~= nil
+		and partnerLaneW ~= nil
+		and partnerSwW ~= nil
+		and (
+			nodeLanes ~= partnerLanes
+			or math.abs(nodeLaneW - (partnerLaneW :: number)) > 0.01
+			or math.abs(nodeSwW - (partnerSwW :: number)) > 0.01
+		)
+	local hasWidthTaper = s.HasWidthTaper == true
+	local taperStyle: string = s.WidthTaperStyle or "Smooth"
+
+	local function fmtNum(n: number): string
 		local r = math.round(n * 100) / 100
 		return tostring(r)
+	end
+
+	local widthButtonLabel = ""
+	if hasJointWidthMismatch and partnerLanes ~= nil and partnerTotalW ~= nil then
+		if nodeLanes ~= partnerLanes then
+			widthButtonLabel = "Smooth Width ("
+				.. tostring(nodeLanes) .. "L " .. fmtNum(nodeTotalW)
+				.. " → "
+				.. tostring(partnerLanes) .. "L " .. fmtNum(partnerTotalW) .. " st)"
+		else
+			widthButtonLabel = "Smooth Width (" .. fmtNum(nodeTotalW) .. " → " .. fmtNum(partnerTotalW) .. " st)"
+		end
+	end
+
+	local taperStyleChips: { [string]: any } = {}
+	for idx, mode in TAPER_STYLES do
+		taperStyleChips[mode] = e(ChipForToggle, {
+			Text = mode,
+			IsCurrent = taperStyle == mode,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.SetSegmentAttribute("WidthTaperStyle", mode)
+			end,
+		})
 	end
 
 	return e(SubPanel, {
@@ -1158,12 +1482,87 @@ local function SizingPanel(props: {
 				end,
 			}),
 		}),
-		NodeThicknessInput = if not isFixedThickness
+		SmoothWidthTaperButton = if hasJointWidthMismatch
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Creates a smooth lane & width transition at this joint so both roads meet seamlessly (including asphalt, edge lines, lane dividers, curbs, and sidewalks).",
+				}),
+				LayoutOrder = 4,
+				Subject = e(OperationButton, {
+					Text = widthButtonLabel,
+					Color = Color3.fromRGB(16, 138, 106),
+					HoverColor = Color3.fromRGB(22, 166, 128),
+					TextColor = Colors.TEXT_PRIMARY,
+					Disabled = false,
+					Height = 26,
+					OnClick = props.SmoothWidthTaperJoint,
+				}),
+			})
+			else nil,
+		SmoothTaperButton = if hasJointThicknessMismatch
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Eliminates the height step at this joint by smoothly tapering this segment's end from "
+						.. fmtNum(partnerThick :: number)
+						.. " st to "
+						.. fmtNum(s.RoadThickness or nodeThick)
+						.. " st while keeping the bottom anchored at the node.",
+				}),
+				LayoutOrder = 5,
+				Subject = e(OperationButton, {
+					Text = "Smooth Taper (" .. fmtNum(nodeThick) .. " → " .. fmtNum(partnerThick :: number) .. " st)",
+					Color = Colors.ACCENT_BLUE,
+					HoverColor = Colors.ACCENT_BLUE_HOVER,
+					TextColor = Colors.TEXT_PRIMARY,
+					Disabled = false,
+					Height = 26,
+					OnClick = props.SmoothTaperJoint,
+				}),
+			})
+			else nil,
+		NodeTransitionHeader = if not isFixedSegment
+			then e(FieldSubLabel, { Text = "Node Transition (This End)", LayoutOrder = 6 })
+			else nil,
+		NodeLaneCountInput = if not isFixedSegment
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Traffic lane count right at this selected node. Setting a different count than the other end creates a smooth lane & width transition.",
+				}),
+				LayoutOrder = 7,
+				Subject = e(NumberInput, {
+					Label = "Node Lanes",
+					Value = nodeLanes,
+					ValueEntered = function(value: number): number?
+						return props.SetNodeLayout("LaneCount", value)
+					end,
+				}),
+			})
+			else nil,
+		NodeLaneWidthInput = if not isFixedSegment
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Lane width in studs right at this selected node. Setting a different width creates a smooth taper along this segment.",
+				}),
+				LayoutOrder = 8,
+				Subject = e(NumberInput, {
+					Label = "Node Width / L",
+					Unit = "st",
+					Value = nodeLaneW,
+					ValueEntered = function(value: number): number?
+						if value <= 0 then
+							return nil
+						end
+						return props.SetNodeLayout("LaneWidth", value)
+					end,
+				}),
+			})
+			else nil,
+		NodeThicknessInput = if not isFixedSegment
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "Thickness (+Y) right at this selected node. Changing it creates a smooth ramp (taper) along this segment while keeping the bottom flat.",
 				}),
-				LayoutOrder = 4,
+				LayoutOrder = 9,
 				Subject = e(NumberInput, {
 					Label = "Node Thickness",
 					Unit = "st",
@@ -1175,25 +1574,28 @@ local function SizingPanel(props: {
 				}),
 			})
 			else nil,
-		SmoothTaperButton = if hasJointThicknessMismatch
+		TaperStyleLabel = if not isFixedSegment and hasWidthTaper
+			then e(FieldSubLabel, { Text = "Width Taper Curve", LayoutOrder = 10 })
+			else nil,
+		TaperStyleRow = if not isFixedSegment and hasWidthTaper
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "Eliminates the height step at this joint by smoothly tapering this segment's end from "
-						.. fmtThick(partnerThick :: number)
-						.. " st to "
-						.. fmtThick(s.RoadThickness or nodeThick)
-						.. " st while keeping the bottom anchored at the node.",
+					HelpRichText = "\u{2022} <b>Smooth</b>: S-curve (zero tangent at both ends) for seamless curb and edge junctions.\n\u{2022} <b>Linear</b>: crisp straight trapezoid with fewer parts.",
 				}),
-				LayoutOrder = 5,
-				Subject = e(OperationButton, {
-					Text = "Smooth Taper (" .. fmtThick(nodeThick) .. " → " .. fmtThick(partnerThick :: number) .. " st)",
-					Color = Colors.ACCENT_BLUE,
-					HoverColor = Colors.ACCENT_BLUE_HOVER,
-					TextColor = Colors.TEXT_PRIMARY,
-					Disabled = false,
-					Height = 26,
-					OnClick = props.SmoothTaperJoint,
-				}),
+				LayoutOrder = 11,
+				Subject = e(SegmentedTrack, { Children = taperStyleChips }),
+			})
+			else nil,
+		ResetWidthTaperButton = if not isFixedSegment and hasWidthTaper
+			then e(OperationButton, {
+				Text = "Reset Width Taper",
+				Color = Colors.SURFACE_BUTTON,
+				HoverColor = Colors.SURFACE_BUTTON_HOVER,
+				TextColor = Colors.TEXT_SECONDARY,
+				Disabled = false,
+				Height = 24,
+				LayoutOrder = 12,
+				OnClick = props.ResetWidthTaper,
 			})
 			else nil,
 		CornerRadiusInput = if isIntersection
@@ -1201,7 +1603,7 @@ local function SizingPanel(props: {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "The corner curve radius of the intersection.",
 				}),
-				LayoutOrder = 6,
+				LayoutOrder = 13,
 				Subject = e(NumberInput, {
 					Label = "Corner Radius",
 					Unit = "st",
@@ -1219,7 +1621,7 @@ local function SizingPanel(props: {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "Width of the zebra crosswalks in front of the stop lines. Zero removes them.",
 				}),
-				LayoutOrder = 7,
+				LayoutOrder = 14,
 				Subject = e(NumberInput, {
 					Label = "Crosswalk Width",
 					Unit = "st",
@@ -1239,6 +1641,7 @@ end
 local function SidewalkPanel(props: {
 	SelectionState: createRoadSession.SelectionState,
 	SetSizing: (name: string, value: number) -> (),
+	SetNodeLayout: (field: "LaneCount" | "LaneWidth" | "SidewalkWidth", value: number) -> number?,
 	SetSegmentAttribute: (name: string, value: any) -> (),
 	LayoutOrder: number?,
 })
@@ -1249,7 +1652,9 @@ local function SidewalkPanel(props: {
 	end
 	local s = state :: any
 	local isIntersection = s.SegmentKind == "Intersection"
-	local enabled = state.SidewalkWidth > 0
+	local isFixedSegment = isIntersection or s.SegmentKind == "Bridge"
+	local nodeSwW: number = s.NodeSidewalkWidth or state.SidewalkWidth
+	local enabled = state.SidewalkWidth > 0 or nodeSwW > 0
 
 	local tabChips: { [string]: any } = {}
 	for idx, tab in SIDEWALK_TABS do
@@ -1340,7 +1745,11 @@ local function SidewalkPanel(props: {
 						local restoreW = math.max((s.LastSidewalkWidth :: number?) or 6, 1)
 						props.SetSizing("SidewalkWidth", restoreW)
 					else
-						props.SetSizing("SidewalkWidth", 0)
+						if state.SidewalkWidth == 0 and nodeSwW > 0 then
+							props.SetNodeLayout("SidewalkWidth", 0)
+						else
+							props.SetSizing("SidewalkWidth", 0)
+						end
 					end
 				end,
 			}),
@@ -1369,12 +1778,28 @@ local function SidewalkPanel(props: {
 				end,
 			})
 			else nil,
+		NodeWidthInput = if showGeneral and not isFixedSegment
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Sidewalk width right at this selected node (0 smoothly tapers sidewalk away at this end).",
+				}),
+				LayoutOrder = 6,
+				Subject = e(NumberInput, {
+					Label = "Node Width",
+					Unit = "st",
+					Value = nodeSwW,
+					ValueEntered = function(value: number): number?
+						return props.SetNodeLayout("SidewalkWidth", value)
+					end,
+				}),
+			})
+			else nil,
 		HeightInput = if showGeneral
 			then e(NumberInput, {
 				Label = "Height",
 				Unit = "st",
 				Value = s.SidewalkHeight,
-				LayoutOrder = 6,
+				LayoutOrder = 7,
 				ValueEntered = function(value: number): number?
 					local h = math.clamp(value, 0, 8)
 					props.SetSegmentAttribute("SidewalkHeight", h)
@@ -1387,7 +1812,7 @@ local function SidewalkPanel(props: {
 				Label = "Color",
 				Value = s.SidewalkColor,
 				Swatches = SURFACE_SWATCHES,
-				LayoutOrder = 7,
+				LayoutOrder = 8,
 				ValueChanged = function(c: Color3)
 					props.SetSegmentAttribute("SidewalkColor", c)
 				end,
@@ -1397,19 +1822,19 @@ local function SidewalkPanel(props: {
 			then e(MaterialInput, {
 				Label = "Material",
 				Value = s.SidewalkMaterial,
-				LayoutOrder = 8,
+				LayoutOrder = 9,
 				ValueChanged = function(mat: Enum.Material)
 					props.SetSegmentAttribute("SidewalkMaterial", mat)
 				end,
 			})
 			else nil,
-		JointsDivider = if showGeneral then e(SubtleDivider, { LayoutOrder = 9 }) else nil,
+		JointsDivider = if showGeneral then e(SubtleDivider, { LayoutOrder = 10 }) else nil,
 		JointsToggle = if showGeneral
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
 					HelpRichText = "Adds subtle transverse concrete seam lines (nat beton) dividing the sidewalk into realistic tiles.",
 				}),
-				LayoutOrder = 10,
+				LayoutOrder = 11,
 				Subject = e(Checkbox, {
 					Label = "Tile Joints",
 					Checked = s.SidewalkJoints == true,
@@ -1424,7 +1849,7 @@ local function SidewalkPanel(props: {
 				Label = "Joint Spacing",
 				Unit = "st",
 				Value = (s.SidewalkJointSpacing :: number?) or 8,
-				LayoutOrder = 11,
+				LayoutOrder = 12,
 				ValueEntered = function(value: number): number?
 					local sp = math.clamp(value, 2, 40)
 					props.SetSegmentAttribute("SidewalkJointSpacing", sp)
@@ -2028,6 +2453,9 @@ local function RoadHelperGui(props: {
 	SetSegmentAttribute: (name: string, value: any) -> (),
 	SetNodeThickness: (value: number) -> number?,
 	SmoothTaperJoint: () -> (),
+	SetNodeLayout: (field: "LaneCount" | "LaneWidth" | "SidewalkWidth", value: number) -> number?,
+	SmoothWidthTaperJoint: () -> (),
+	ResetWidthTaper: () -> (),
 	SetLaneMarkings: (mode: string) -> (),
 	SetSizing: (name: string, value: number) -> (),
 	SnapToTerrain: () -> (),
@@ -2083,6 +2511,7 @@ local function RoadHelperGui(props: {
 			SelectionState = props.SelectionState,
 			SetLaneMarkings = props.SetLaneMarkings,
 			SetSegmentAttribute = props.SetSegmentAttribute,
+			SetSizing = props.SetSizing,
 			LayoutOrder = nextOrder(),
 		}),
 		SizingPanel = e(SizingPanel, {
@@ -2091,11 +2520,15 @@ local function RoadHelperGui(props: {
 			SetSegmentAttribute = props.SetSegmentAttribute,
 			SetNodeThickness = props.SetNodeThickness,
 			SmoothTaperJoint = props.SmoothTaperJoint,
+			SetNodeLayout = props.SetNodeLayout,
+			SmoothWidthTaperJoint = props.SmoothWidthTaperJoint,
+			ResetWidthTaper = props.ResetWidthTaper,
 			LayoutOrder = nextOrder(),
 		}),
 		SidewalkPanel = e(SidewalkPanel, {
 			SelectionState = props.SelectionState,
 			SetSizing = props.SetSizing,
+			SetNodeLayout = props.SetNodeLayout,
 			SetSegmentAttribute = props.SetSegmentAttribute,
 			LayoutOrder = nextOrder(),
 		}),

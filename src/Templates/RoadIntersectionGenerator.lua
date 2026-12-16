@@ -57,6 +57,15 @@ local defaultAttributes = {
 	EdgeMarkLength = 8,
 	EdgeMarkGap = 10,
 	EdgeMarkOffset = 2.2,
+	-- Konfigurasi Zebra Cross / Crosswalk di persimpangan (dipakai bersama CrossingWidth)
+	CrosswalkStripeWidth = 2,
+	CrosswalkStripeGap = 2,
+	CrosswalkStopMode = "Right",
+	CrosswalkStopGap = 4.5,
+	CrosswalkStopWidth = 1.4,
+	CrosswalkStopLine = true,
+	CrosswalkColor = Color3.fromRGB(238, 238, 236),
+	CrosswalkMaterial = Enum.Material.Sand,
 	CurbStyle = "Off",
 	CurbColor1 = Color3.fromRGB(236, 236, 236),
 	CurbColor2 = Color3.fromRGB(34, 36, 42),
@@ -264,6 +273,27 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 
 		local maxAngle = math.rad(attributes.MaxAngle or 10)
 		local crossingWidth = math.max(attributes.CrossingWidth or 0, 0)
+		local cwStripeW = math.clamp(if type(attributes.CrosswalkStripeWidth) == "number" then attributes.CrosswalkStripeWidth else CROSSWALK_STRIPE, 0.4, 8)
+		local cwStripeGap = math.clamp(if type(attributes.CrosswalkStripeGap) == "number" then attributes.CrosswalkStripeGap else CROSSWALK_GAP, 0.4, 8)
+		local cwStopMode = if type(attributes.CrosswalkStopMode) == "string"
+			then attributes.CrosswalkStopMode
+			else (if attributes.CrosswalkStopLine == false then "Off" else "Right")
+		local cwStopGap = math.clamp(if type(attributes.CrosswalkStopGap) == "number" then attributes.CrosswalkStopGap else 4.5, 0.5, 30)
+		local cwStopW = math.clamp(if type(attributes.CrosswalkStopWidth) == "number" then attributes.CrosswalkStopWidth else 1.4, 0.4, 6)
+		local cwColor = if typeof(attributes.CrosswalkColor) == "Color3" then attributes.CrosswalkColor else edgeCfg.color
+		local cwMaterial = resolveMaterial(attributes.CrosswalkMaterial, edgeCfg.material)
+		local centerBundleHalf = if centerCfg.style ~= "Off"
+			then (((centerCfg.lines - 1) * (centerCfg.width + math.max(centerCfg.width * 0.75, 0.35)) + centerCfg.width) * 0.5)
+			else 0
+		-- Cadangan bentang lurus ujung stub saat zebra cross aktif: memberi jarak dari ujung
+		-- lengkungan sudut (1.5 st) + panjang zebra cross + stop gap/width + margin sambungan (1.5 st)
+		-- sehingga zebra cross selalu berada di antara dua trotoar lurus yang saling berhadapan.
+		local CW_CORNER_GAP = 1.5
+		local CW_END_MARGIN = 1.5
+		local cwStopExtra = if cwStopMode ~= "Off" then (cwStopGap + cwStopW) else 0
+		local cwStubReserve = if crossingWidth > 0
+			then (CW_CORNER_GAP + crossingWidth + cwStopExtra + CW_END_MARGIN)
+			else 0
 
 		local function at(p: Vector3, h: number): Vector3
 			return Vector3.new(p.X, bottom + h, p.Z)
@@ -395,7 +425,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		end
 
 		-- Gambar 1 bentang lurus trotoar + kanstin (p1..p4 dengan p1->p2 ke arah badan jalan)
-		local function walkStripWithCurb(outerA: Vector3, outerB: Vector3, inwardVec: Vector3)
+		local function walkStripWithCurb(outerA: Vector3, outerB: Vector3, inwardVec: Vector3, startStripeOdd: boolean?)
 			if sw <= 0.01 then
 				return
 			end
@@ -418,7 +448,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					for k = 0, stepsC - 1 do
 						local u0 = k / stepsC
 						local u1 = (k + 1) / stepsC
-						local col = if (k % 2 == 0) then curbColor1 else curbColor2
+						local stripeParity = if startStripeOdd then (k + 1) else k
+						local col = if (stripeParity % 2 == 0) then curbColor1 else curbColor2
 						quad(
 							at(cA0:Lerp(cB0, u0), hSideTop),
 							at(cA1:Lerp(cB1, u0), hSideTop),
@@ -626,7 +657,17 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				-- Distances along the outer edges to the open end planes
 				local dzAvail = (-sX * halfZ - Pin.Z) / -sX
 				local dxAvail = halfX - sZ * Pin:Dot(uX)
-				local d = math.min(dzAvail, dxAvail)
+				local availMin = math.min(dzAvail, dxAvail)
+				-- Hentikan lengkung sudut sebelum zona lurus zebra cross agar kedua trotoar
+				-- di tiap lengan sudah sejajar lurus sebelum garis zebra cross dimulai.
+				local dzEff = dzAvail - cwStubReserve
+				local dxEff = dxAvail - cwStubReserve
+				local d = math.min(dzEff, dxEff)
+				if cwStubReserve > 0 and availMin > 0.6 then
+					-- Pertahankan mini-fillet >= 0.6 stud pada kotak sempit agar sudut trotoar
+					-- tetap menyatu rapi tanpa celah.
+					d = math.min(math.max(d, 0.6), availMin)
+				end
 				if d > 0.5 then
 					local theta = math.acos(math.clamp(eZdir:Dot(eXdir), -1, 1))
 					local r = d * math.tan(theta / 2)
@@ -817,15 +858,17 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					end
 
 					-- Straight sidewalk strips from the arc ends to the open ends
+					local t1NextOdd = hasCurb and curbStyle == "Striped" and (arcColors[1] == curbColor1)
+					local t2NextOdd = hasCurb and curbStyle == "Striped" and (arcColors[arcCount] == curbColor1)
 					if dzAvail - d > 1e-3 then
 						local inward = nZ * (-sZ * sw)
 						local endEdge = Pin + eZdir * dzAvail
-						walkStripWithCurb(T1, endEdge, inward)
+						walkStripWithCurb(T1, endEdge, inward, t1NextOdd)
 					end
 					if dxAvail - d > 1e-3 then
 						local inward = nX * (-sX * sw)
 						local endEdge = Pin + eXdir * dxAvail
-						walkStripWithCurb(T2, endEdge, inward)
+						walkStripWithCurb(T2, endEdge, inward, t2NextOdd)
 					end
 					if attributes.Blend then
 						for i = 1, steps do
@@ -1028,7 +1071,17 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 
 			local function drawStubMarkings(u, n, w, laneWidth, numLanes, othN, othW, faceDistFn, edgeCutFn, stubs, skipEdgeLatSide)
 				local markings = buildMarkings(laneWidth, numLanes, w)
-				local edgeLine = math.max(0.1, w / 2 - sw - edgeInsetEff)
+				local roadHalf = math.max(0.2, w / 2 - sw)
+				local edgeLine = math.max(0.1, roadHalf - math.min(edgeInsetEff, math.max(0, roadHalf - 0.1)))
+				-- Bentang zebra cross & garis henti menyesuaikan tepi trotoar (atau sisi dalam marka Edge bila aktif)
+				local span = roadHalf - math.min(1.5, roadHalf * 0.16)
+				if edgeCfg.style ~= "Off" then
+					local insideEdge = edgeLine - edgeBundleHalf - 0.7
+					if insideEdge > roadHalf * 0.35 then
+						span = math.min(span, insideEdge)
+					end
+				end
+				span = math.max(0.4, span)
 				for _, s in stubs do
 					local dir = u * s
 					local dDotOth = dir:Dot(othN)
@@ -1037,10 +1090,71 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						return (othSide * othW / 2 - (n * lat):Dot(othN)) / dDotOth
 					end
 					local tCutMin = math.max(tInnerAt(-edgeLine), tInnerAt(edgeLine)) + MARK_SETBACK
+					local tEdgePos = edgeCutFn(s, 1)
+					local tEdgeNeg = edgeCutFn(s, -1)
+					-- Titik terjauh tempat lengkung kedua sudut stub sudah selesai dan trotoar lurus berhadapan
+					local tCornerMax = math.max(tCutMin, tEdgePos or 0, tEdgeNeg or 0)
 					local tEnd = faceDistFn(0, s)
-					local crossingSpace = if crossingWidth > 0 then crossingWidth + CROSSWALK_GAP else 0
-					local tBar = math.max(tEnd - STOP_LINE_END_DISTANCE, tCutMin + STOP_LINE_WIDTH / 2 + crossingSpace)
-					local tMarks = tBar + STOP_LINE_WIDTH / 2 + 1
+
+					local tBar: number
+					local walkNear: number? = nil
+					local walkFar: number? = nil
+					if crossingWidth > 0 then
+						local endMargin = CW_END_MARGIN
+						local cornerGap = CW_CORNER_GAP
+						local effStopGap = cwStopGap
+						local avail = math.max(0, tEnd - tCornerMax)
+						local needed = cornerGap + crossingWidth + (if cwStopMode ~= "Off" then (effStopGap + cwStopW) else 0) + endMargin
+						if avail < needed then
+							-- Fallback lembut pada kotak persimpangan lama yang sempit agar zebra cross tetap di dalam kotak
+							local deficit = needed - avail
+							local trimEnd = math.min(deficit, math.max(0, endMargin - 0.4))
+							endMargin -= trimEnd
+							deficit -= trimEnd
+							local trimCorner = math.min(deficit, math.max(0, cornerGap - 0.4))
+							cornerGap -= trimCorner
+							deficit -= trimCorner
+							if cwStopMode ~= "Off" and deficit > 0 then
+								local trimGap = math.min(deficit, math.max(0, effStopGap - 1.2))
+								effStopGap -= trimGap
+							end
+						end
+						if cwStopMode ~= "Off" then
+							tBar = tEnd - endMargin - cwStopW * 0.5
+							walkFar = tBar - cwStopW * 0.5 - effStopGap
+						else
+							walkFar = tEnd - endMargin
+							tBar = walkFar
+						end
+						walkNear = (walkFar :: number) - crossingWidth
+						local minAllowedNear = math.min(
+							tCornerMax + cornerGap,
+							tEnd - endMargin - crossingWidth - (if cwStopMode ~= "Off" then (effStopGap + cwStopW) else 0)
+						)
+						if (walkNear :: number) < minAllowedNear then
+							walkNear = minAllowedNear
+							walkFar = (walkNear :: number) + crossingWidth
+							if cwStopMode ~= "Off" then
+								tBar = (walkFar :: number) + effStopGap + cwStopW * 0.5
+							else
+								tBar = walkFar :: number
+							end
+						end
+					else
+						tBar = math.max(tEnd - STOP_LINE_END_DISTANCE, tCutMin + cwStopW / 2)
+					end
+
+					-- Tentukan arah lajur yang terkena garis henti separuh jalan (Left LHD / Right RHD)
+					local stopLatSign = 0
+					if cwStopMode == "Left" or cwStopMode == "Right" then
+						local inbound = -dir
+						local rightDir = Vector3.new(-inbound.Z, 0, inbound.X)
+						local rhdSign = math.sign(rightDir:Dot(n))
+						stopLatSign = if cwStopMode == "Left" then -rhdSign else rhdSign
+					end
+					local tMarksAfterBar = tBar + cwStopW / 2 + 1
+					local tMarksAfterWalk = if walkFar then (walkFar + 1) else tCutMin
+
 					for _, marking in markings do
 						if skipEdgeLatSide and marking.isEdge and math.sign(marking.lat) == skipEdgeLatSide then
 							continue
@@ -1048,7 +1162,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						local base = n * marking.lat
 						local tFace = faceDistFn(marking.lat, s)
 						if marking.isEdge then
-							local tEdge = edgeCutFn(s, math.sign(marking.lat)) or tMarks
+							local tEdge = edgeCutFn(s, math.sign(marking.lat)) or tMarksAfterBar
 							if tFace > tEdge then
 								if marking.isDotted then
 									markingStripDashed(base + dir * tEdge, base + dir * tFace, marking.color, marking.width, marking.material, marking.dashLength, marking.dashGap)
@@ -1056,29 +1170,47 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 									markingStrip(base + dir * tEdge, base + dir * tFace, marking.color, marking.width, marking.material)
 								end
 							end
-						elseif tFace > tMarks then
-							if marking.isDotted then
-								markingStripDashed(base + dir * tMarks, base + dir * tFace, marking.color, marking.width, marking.material, marking.dashLength, marking.dashGap)
-							else
-								markingStrip(base + dir * tMarks, base + dir * tFace, marking.color, marking.width, marking.material)
+						else
+							-- Pada Stop Line separuh jalan (Left/Right), marka Center & lajur keluar tetap
+							-- menerus rapi sampai zebra cross (tidak terpotong oleh garis henti lajur masuk).
+							local tStart = tMarksAfterBar
+							if cwStopMode == "Off" then
+								tStart = tMarksAfterWalk
+							elseif stopLatSign ~= 0 then
+								local isCenterLine = math.abs(marking.lat) <= centerBundleHalf + 0.25
+								if isCenterLine or math.sign(marking.lat) ~= stopLatSign then
+									tStart = tMarksAfterWalk
+								end
+							end
+							if tFace > tStart then
+								if marking.isDotted then
+									markingStripDashed(base + dir * tStart, base + dir * tFace, marking.color, marking.width, marking.material, marking.dashLength, marking.dashGap)
+								else
+									markingStrip(base + dir * tStart, base + dir * tFace, marking.color, marking.width, marking.material)
+								end
 							end
 						end
 					end
-					-- Stop bar square across the approach (right-hand) lanes
-					local inbound = -dir
-					local rightDir = Vector3.new(-inbound.Z, 0, inbound.X)
-					local latSign = math.sign(rightDir:Dot(n))
-					local latA = latSign * (CENTER_OFFSET + 1)
-					local latB = latSign * (edgeLine - 1.5)
-					markingStrip(n * latA + dir * tBar, n * latB + dir * tBar, edgeCfg.color, STOP_LINE_WIDTH, edgeCfg.material)
-					if crossingWidth > 0 then
-						local walkFar = tBar - STOP_LINE_WIDTH / 2 - CROSSWALK_GAP
-						local walkNear = walkFar - crossingWidth
-						local span = edgeLine - 1.5
-						local lat = -span + CROSSWALK_STRIPE / 2
-						while lat <= span - CROSSWALK_STRIPE / 2 do
-							markingStrip(n * lat + dir * walkNear, n * lat + dir * walkFar, edgeCfg.color, CROSSWALK_STRIPE, edgeCfg.material)
-							lat += CROSSWALK_STRIPE * 2
+					-- Stop bar (Off / Full / Left LHD / Right RHD)
+					if cwStopMode ~= "Off" then
+						if cwStopMode == "Full" then
+							markingStrip(n * -span + dir * tBar, n * span + dir * tBar, cwColor, cwStopW, cwMaterial)
+						else
+							local innerClear = math.min(centerBundleHalf + 0.65, span * 0.4)
+							local latA = stopLatSign * innerClear
+							local latB = stopLatSign * span
+							markingStrip(n * latA + dir * tBar, n * latB + dir * tBar, cwColor, cwStopW, cwMaterial)
+						end
+					end
+					if crossingWidth > 0 and walkNear and walkFar then
+						local periodCW = cwStripeW + cwStripeGap
+						local usable = span * 2
+						local count = math.max(1, math.floor((usable + cwStripeGap) / periodCW))
+						local totalSpan = count * cwStripeW + (count - 1) * cwStripeGap
+						local startLat = -totalSpan * 0.5 + cwStripeW * 0.5
+						for k = 0, count - 1 do
+							local lat = startLat + k * periodCW
+							markingStrip(n * lat + dir * walkNear, n * lat + dir * walkFar, cwColor, cwStripeW, cwMaterial)
 						end
 					end
 				end

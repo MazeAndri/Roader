@@ -91,6 +91,17 @@ export type SelectionState = {
 	EdgeMarkLength: number,
 	EdgeMarkGap: number,
 	EdgeMarkOffset: number,
+	-- Zebra Cross / Crosswalk
+	CrosswalkMode: string,
+	CrosswalkLength: number,
+	CrosswalkStripeWidth: number,
+	CrosswalkStripeGap: number,
+	CrosswalkOffset: number,
+	CrosswalkStopMode: string,
+	CrosswalkStopGap: number,
+	CrosswalkStopWidth: number,
+	CrosswalkColor: Color3,
+	CrosswalkMaterial: Enum.Material,
 	-- Kanstin / Curb trotoar
 	CurbStyle: string,
 	CurbColor1: Color3,
@@ -114,6 +125,16 @@ export type SelectionState = {
 	MaxAngle: number,
 	LaneCount: number,
 	LaneWidth: number,
+	NodeLaneCount: number,
+	NodeLaneWidth: number,
+	NodeSidewalkWidth: number,
+	NodeTotalWidth: number,
+	PartnerLaneCount: number?,
+	PartnerLaneWidth: number?,
+	PartnerSidewalkWidth: number?,
+	PartnerTotalWidth: number?,
+	HasWidthTaper: boolean,
+	WidthTaperStyle: string,
 	RoadThickness: number,
 	NodeThickness: number,
 	PartnerThickness: number?,
@@ -215,7 +236,7 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so Roader works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "1.0.0"
+local ROADER_GEN_VERSION = "1.1.4"
 
 -- Memastikan ProceduralModel memakai generator Roader terbaru (Straight, Curve, Intersection, dan BridgeRoad).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
@@ -265,9 +286,18 @@ local GEOMETRY_ATTRIBUTES = {
 	AdjustRedDir = true,
 	AdjustRedGrade = true,
 	AdjustRedBank = true,
-	-- Ketebalan per-ujung (taper) tidak disalin mentah; segmen baru mewarisi tebal ujung sumber
+	-- Ketebalan & lebar/lajur per-ujung (taper) tidak disalin mentah; segmen baru mewarisi layout ujung sumber
 	RoadThicknessBlue = true,
 	RoadThicknessRed = true,
+	LaneCountBlue = true,
+	LaneCountRed = true,
+	LaneWidthBlue = true,
+	LaneWidthRed = true,
+	SidewalkWidthBlue = true,
+	SidewalkWidthRed = true,
+	-- Posisi Zebra Cross spesifik segmen tidak otomatis digandakan saat extend segmen baru
+	CrosswalkMode = true,
+	CrosswalkOffset = true,
 	-- Kedalaman pilar hasil raycast lokasi spesifik tidak disalin ke jembatan baru
 	BridgePillarHeights = true,
 	-- Intersection lane layout (translated onto LaneCount/LaneWidth when
@@ -615,12 +645,24 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		if solution.SwapEnds then
 			-- The segment was rotated 180 degrees and its ends traded roles:
 			-- move the adjust values to follow their geographic ends.
-			local swapped = RoadMath.swappedAdjustValues(function(name: string)
+			local swapped = RoadMath.swappedAdjustValues(function(name: string): number?
 				local value = model:GetAttribute(name)
-				return if typeof(value) == "number" then value else 0
+				return if typeof(value) == "number" then value else nil
 			end)
 			for name, value in swapped do
 				model:SetAttribute(name, value)
+			end
+			-- Tukar ujung Zebra Cross (Blue <-> Red) atau balik offset Center agar tetap di lokasi geografis sama
+			local cwMode = model:GetAttribute("CrosswalkMode")
+			if cwMode == "Blue" then
+				model:SetAttribute("CrosswalkMode", "Red")
+			elseif cwMode == "Red" then
+				model:SetAttribute("CrosswalkMode", "Blue")
+			elseif cwMode == "Center" then
+				local cwOff = model:GetAttribute("CrosswalkOffset")
+				if typeof(cwOff) == "number" and cwOff ~= 0 then
+					model:SetAttribute("CrosswalkOffset", -cwOff)
+				end
 			end
 		end
 		if wasFlipped ~= solution.Flip then
@@ -705,6 +747,130 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		end
 	end
 
+	local function setEndLayoutAttribute(
+		model: Model,
+		baseName: "LaneCount" | "LaneWidth" | "SidewalkWidth",
+		id: RoadMath.EndpointId,
+		value: number
+	)
+		local name = RoadMath.layoutAttributeName(baseName, id)
+		local current = model:GetAttribute(name)
+		local defaultSentinel = if baseName == "SidewalkWidth" then -1 else 0
+		if current ~= value and not (current == nil and value == defaultSentinel) then
+			model:SetAttribute(name, value)
+		end
+	end
+
+	-- Mengatur layout efektif (jumlah lajur, lebar lajur, trotoar) pada 1 ujung Straight/Curve,
+	-- merapikan override bila kedua ujung kembali sama, serta mengompensasi Size & Pivot lewat
+	-- solveWidthChange agar posisi dunia kedua endpoint tetap terkunci 100%.
+	local function setEndpointEffectiveLayout(
+		segment: RoadMath.SegmentInfo,
+		id: RoadMath.EndpointId,
+		targetLanes: number?,
+		targetLaneW: number?,
+		targetSwW: number?
+	)
+		if segment.Kind == "Intersection" or segment.Kind == "Bridge" then
+			return
+		end
+		local model = segment.Model
+		local oldInfo = RoadMath.getSegmentInfo(model) or segment
+		local curLayout = RoadMath.getEndpointLayout(RoadMath.getEndpoint(oldInfo, id))
+		local farId: RoadMath.EndpointId = if id == "Blue" then "Red" else "Blue"
+		local farLayout = RoadMath.getEndpointLayout(RoadMath.getEndpoint(oldInfo, farId))
+
+		local newLanes = math.max(math.round(if targetLanes ~= nil then targetLanes else curLayout.LaneCount), 1)
+		local newLaneW = math.max(if targetLaneW ~= nil then targetLaneW else curLayout.LaneWidth, 0.5)
+		local newSwW = math.max(if targetSwW ~= nil then targetSwW else curLayout.SidewalkWidth, 0)
+
+		local baseLanes = math.max(math.round((model:GetAttribute("LaneCount") :: number?) or 2), 1)
+		local baseLaneW = math.max((model:GetAttribute("LaneWidth") :: number?) or 24, 0.5)
+		local baseSwW = math.max((model:GetAttribute("SidewalkWidth") :: number?) or 8, 0)
+
+		ensureRoaderGenerator(model, oldInfo.Kind)
+
+		-- LaneCount
+		if farLayout.LaneCount == newLanes then
+			model:SetAttribute("LaneCount", newLanes)
+			setEndLayoutAttribute(model, "LaneCount", "Blue", 0)
+			setEndLayoutAttribute(model, "LaneCount", "Red", 0)
+		else
+			local farOverride = if farLayout.LaneCount == baseLanes then 0 else farLayout.LaneCount
+			local idOverride = if newLanes == baseLanes then 0 else newLanes
+			setEndLayoutAttribute(model, "LaneCount", farId, farOverride)
+			setEndLayoutAttribute(model, "LaneCount", id, idOverride)
+		end
+
+		-- LaneWidth
+		if math.abs(farLayout.LaneWidth - newLaneW) < 1e-3 then
+			model:SetAttribute("LaneWidth", newLaneW)
+			setEndLayoutAttribute(model, "LaneWidth", "Blue", 0)
+			setEndLayoutAttribute(model, "LaneWidth", "Red", 0)
+		else
+			local farOverride = if math.abs(farLayout.LaneWidth - baseLaneW) < 1e-3 then 0 else farLayout.LaneWidth
+			local idOverride = if math.abs(newLaneW - baseLaneW) < 1e-3 then 0 else newLaneW
+			setEndLayoutAttribute(model, "LaneWidth", farId, farOverride)
+			setEndLayoutAttribute(model, "LaneWidth", id, idOverride)
+		end
+
+		-- SidewalkWidth (sentinel -1 = inherit agar 0 stud tetap sah untuk taper trotoar ke 0)
+		if math.abs(farLayout.SidewalkWidth - newSwW) < 1e-3 then
+			if newSwW > 0 then
+				model:SetAttribute("LastSidewalkWidth", newSwW)
+			end
+			model:SetAttribute("SidewalkWidth", newSwW)
+			setEndLayoutAttribute(model, "SidewalkWidth", "Blue", -1)
+			setEndLayoutAttribute(model, "SidewalkWidth", "Red", -1)
+		else
+			local farOverride = if math.abs(farLayout.SidewalkWidth - baseSwW) < 1e-3 then -1 else farLayout.SidewalkWidth
+			local idOverride = if math.abs(newSwW - baseSwW) < 1e-3 then -1 else newSwW
+			setEndLayoutAttribute(model, "SidewalkWidth", farId, farOverride)
+			setEndLayoutAttribute(model, "SidewalkWidth", id, idOverride)
+		end
+
+		-- Kompensasi kotak batas bila lebar maksimum segmen berubah agar kedua joint tetap rapat
+		local newInfo = RoadMath.getSegmentInfo(model)
+		if newInfo and math.abs(newInfo.Width - oldInfo.Width) > 1e-4 then
+			local sol = RoadMath.solveWidthChange(oldInfo, newInfo.Width)
+			;(model :: any).Size = sol.Size
+			model:PivotTo(sol.Pivot)
+		end
+	end
+
+	type RawEndLayout = {
+		LaneCount: number,
+		LaneWidth: number,
+		SidewalkWidth: number,
+	}
+
+	local function captureRawEndLayout(model: Model, id: RoadMath.EndpointId): RawEndLayout
+		local lC = model:GetAttribute(RoadMath.layoutAttributeName("LaneCount", id))
+		local lW = model:GetAttribute(RoadMath.layoutAttributeName("LaneWidth", id))
+		local sW = model:GetAttribute(RoadMath.layoutAttributeName("SidewalkWidth", id))
+		return {
+			LaneCount = if typeof(lC) == "number" then lC else 0,
+			LaneWidth = if typeof(lW) == "number" then lW else 0,
+			SidewalkWidth = if typeof(sW) == "number" then sW else -1,
+		}
+	end
+
+	local function restoreRawEndLayout(model: Model, id: RoadMath.EndpointId, saved: RawEndLayout)
+		local oldInfo = RoadMath.getSegmentInfo(model)
+		if not oldInfo or oldInfo.Kind == "Intersection" or oldInfo.Kind == "Bridge" then
+			return
+		end
+		setEndLayoutAttribute(model, "LaneCount", id, saved.LaneCount)
+		setEndLayoutAttribute(model, "LaneWidth", id, saved.LaneWidth)
+		setEndLayoutAttribute(model, "SidewalkWidth", id, saved.SidewalkWidth)
+		local newInfo = RoadMath.getSegmentInfo(model)
+		if newInfo and math.abs(newInfo.Width - oldInfo.Width) > 1e-4 then
+			local sol = RoadMath.solveWidthChange(oldInfo, newInfo.Width)
+			;(model :: any).Size = sol.Size
+			model:PivotTo(sol.Pivot)
+		end
+	end
+
 	-- Simpan/pulihkan sudut dalam bentuk nilai efektif (ruang dunia) agar tetap
 	-- akurat meskipun segmen mengalami Flip atau SwapEnds selama drag.
 	local function captureEffectiveAdjust(ref: EndpointRef): { [RoadMath.AdjustAxis]: number }
@@ -760,7 +926,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			setAdjustAttribute(ref.Model, ref.Id, "Grade", RoadMath.clampGrade(matching.Grade / RoadMath.flipFactor(info, "Grade")))
 			setAdjustAttribute(ref.Model, ref.Id, "Bank", RoadMath.clampBank(matching.Bank))
 		end
-		-- Otomatis samakan ketebalan ujung jalan yang menempel ke mate agar transisi ketebalan mulus (taper)
+		-- Otomatis samakan ketebalan & lebar/lajur ujung jalan yang menempel ke mate agar transisi mulus (taper)
 		local mateThick = RoadMath.getEndpointThickness(mate)
 		local baseThick = math.clamp((ref.Model:GetAttribute("RoadThickness") :: number?) or 2, 0.2, 120)
 		local thickOverride = if math.abs(mateThick - baseThick) < 1e-3 then 0 else mateThick
@@ -768,6 +934,21 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			ensureRoaderGenerator(ref.Model, info.Kind)
 		end
 		setEndThicknessAttribute(ref.Model, ref.Id, thickOverride)
+
+		local curLayout = RoadMath.getEndpointLayout(endpoint)
+		local mateLayout = RoadMath.getEndpointLayout(mate)
+		if curLayout.LaneCount ~= mateLayout.LaneCount
+			or math.abs(curLayout.LaneWidth - mateLayout.LaneWidth) > 1e-3
+			or math.abs(curLayout.SidewalkWidth - mateLayout.SidewalkWidth) > 1e-3
+		then
+			setEndpointEffectiveLayout(
+				info,
+				ref.Id,
+				mateLayout.LaneCount,
+				mateLayout.LaneWidth,
+				mateLayout.SidewalkWidth
+			)
+		end
 	end
 
 	-- A road end joined to one of an intersection's exits, and which exit
@@ -786,6 +967,23 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		return wZ, wX
 	end
 
+	-- Ruang lurus ujung stub yang dicadangkan di setiap lengan Intersection untuk
+	-- zebra cross + stop gap/width + margin sudut/ujung (sinkron dengan RoadIntersectionGenerator).
+	local function getIntersectionCrossingReserve(model: Model): number
+		local cw = math.max((model:GetAttribute("CrossingWidth") :: number?) or 0, 0)
+		if cw <= 0 then
+			return 0
+		end
+		local sm = model:GetAttribute("CrosswalkStopMode")
+		local stopMode = if typeof(sm) == "string"
+			then sm
+			else (if model:GetAttribute("CrosswalkStopLine") == false then "Off" else "Right")
+		local stopGap = math.clamp((model:GetAttribute("CrosswalkStopGap") :: number?) or 4.5, 0.5, 30)
+		local stopW = math.clamp((model:GetAttribute("CrosswalkStopWidth") :: number?) or 1.4, 0.4, 6)
+		local stopExtra = if stopMode ~= "Off" then (stopGap + stopW) else 0
+		return cw + stopExtra + 3.0
+	end
+
 	-- Sesuaikan Size.X & Size.Z Intersection terhadap perubahan IntersectionAngle agar
 	-- jajar genjang pusat tidak pernah melampaui ujung keluar (mencegah jalan saling tabrakan
 	-- saat sudut lancip seperti 65°/45°/25° dan otomatis menyusut rapi saat kembali ke 90°).
@@ -797,14 +995,14 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 	)
 		local clampedAngle = math.clamp(newAngleDeg, 25, 155)
 		local wZ, wX = getIntersectionWidths(model)
-		local crossing = math.max((model:GetAttribute("CrossingWidth") :: number?) or 0, 0)
+		local crossingRes = getIntersectionCrossingReserve(model)
 		local oldAngleVal = model:GetAttribute("IntersectionAngle")
 		local oldAngle = if typeof(oldAngleVal) == "number" then oldAngleVal else 90
 		local size = (model :: any).Size :: Vector3
 
 		local oldPinX, oldPinZ = RoadMath.intersectionPinExtents(wZ, wX, oldAngle)
-		local minExtra = 2 * crossing + 16
-		local defaultExtra = 2 * crossing + 32
+		local minExtra = 2 * crossingRes + 16
+		local defaultExtra = 2 * crossingRes + 32
 		local curExtraX = size.X - 2 * oldPinX
 		local curExtraZ = size.Z - 2 * oldPinZ
 		local extraX = extraXOverride or (if curExtraX < minExtra then defaultExtra else curExtraX)
@@ -888,6 +1086,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 	local moveTargets: { EndpointRef } = {}
 	local moveOriginalAdjust: { [RoadMath.AdjustAxis]: number }? = nil
 	local moveOriginalEndThickness: number? = nil
+	local moveOriginalEndLayout: RawEndLayout? = nil
 	local moveWasSnapped = false
 	local moveBridgeFar: { { Model: Model, Connected: { IntersectionConnection } } } = {}
 	local moveIntersection: {
@@ -901,6 +1100,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		moveTargets = {}
 		moveOriginalAdjust = nil
 		moveOriginalEndThickness = nil
+		moveOriginalEndLayout = nil
 		moveWasSnapped = false
 		moveBridgeFar = {}
 		moveIntersection = nil
@@ -918,6 +1118,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			moveOriginalAdjust = captureEffectiveAdjust(moveTargets[1])
 			local tAttr = selected.Segment.Model:GetAttribute(RoadMath.thicknessAttributeName(selected.Id))
 			moveOriginalEndThickness = if typeof(tAttr) == "number" then tAttr else 0
+			moveOriginalEndLayout = captureRawEndLayout(selected.Segment.Model, selected.Id)
 		end
 		local partner = getPartnerEndpoint()
 		if partner and partner.Segment.Kind == "Intersection" then
@@ -1015,11 +1216,14 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				alignEndFaceToMate(dragged, snapMate)
 				moveWasSnapped = true
 			elseif moveWasSnapped then
-				-- Hanya pulihkan sudut & ketebalan ujung awal saat lepas dari snap agar kompensasi
-				-- Flip / SwapEnds dari applySolution tidak tertimpa saat drag normal.
+				-- Hanya pulihkan sudut, ketebalan, & layout ujung awal saat lepas dari snap agar
+				-- kompensasi Flip / SwapEnds dari applySolution tidak tertimpa saat drag normal.
 				restoreEffectiveAdjust(dragged, moveOriginalAdjust)
 				if moveOriginalEndThickness ~= nil then
 					setEndThicknessAttribute(dragged.Model, dragged.Id, moveOriginalEndThickness)
+				end
+				if moveOriginalEndLayout ~= nil then
+					restoreRawEndLayout(dragged.Model, dragged.Id, moveOriginalEndLayout)
 				end
 				moveWasSnapped = false
 			end
@@ -1031,6 +1235,7 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		moveTargets = {}
 		moveOriginalAdjust = nil
 		moveOriginalEndThickness = nil
+		moveOriginalEndLayout = nil
 		moveWasSnapped = false
 		moveBridgeFar = {}
 		moveIntersection = nil
@@ -1171,17 +1376,25 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				newModel:SetAttribute(name, value)
 			end
 		end
-		-- Warisi ketebalan efektif di ujung yang diperpanjang agar sambungan baru langsung rata 100%
+		-- Warisi ketebalan & layout efektif di ujung yang diperpanjang agar sambungan baru langsung rata 100%
+		local openLayout = RoadMath.getEndpointLayout(openEnd)
 		newModel:SetAttribute("RoadThickness", RoadMath.getEndpointThickness(openEnd))
 		newModel:SetAttribute("RoadThicknessBlue", 0)
 		newModel:SetAttribute("RoadThicknessRed", 0)
-		if openEnd.Segment.Kind == "Intersection" then
-			-- Translate the extended end's lane layout onto the road's
-			-- lane attributes
-			local axis = if openEnd.Id == "XPlus" or openEnd.Id == "XMinus" then "X" else "Z"
-			newModel:SetAttribute("LaneCount", sourceModel:GetAttribute("LaneCount" .. axis) or 2)
-			newModel:SetAttribute("LaneWidth", sourceModel:GetAttribute("LaneWidth" .. axis) or 24)
+		newModel:SetAttribute("LaneCount", openLayout.LaneCount)
+		newModel:SetAttribute("LaneWidth", openLayout.LaneWidth)
+		newModel:SetAttribute("SidewalkWidth", openLayout.SidewalkWidth)
+		if openLayout.SidewalkWidth > 0 then
+			newModel:SetAttribute("LastSidewalkWidth", openLayout.SidewalkWidth)
 		end
+		newModel:SetAttribute("LaneCountBlue", 0)
+		newModel:SetAttribute("LaneCountRed", 0)
+		newModel:SetAttribute("LaneWidthBlue", 0)
+		newModel:SetAttribute("LaneWidthRed", 0)
+		newModel:SetAttribute("SidewalkWidthBlue", -1)
+		newModel:SetAttribute("SidewalkWidthRed", -1)
+		newModel:SetAttribute("CrosswalkMode", "Off")
+		newModel:SetAttribute("CrosswalkOffset", 0)
 		local farId: RoadMath.EndpointId = if joinId == "Blue" then "Red" else "Blue"
 		if kind == "Bridge" then
 			-- Jembatan baru selalu datar/lurus dan membersihkan override tinggi pilar lokasi lama
@@ -1263,14 +1476,20 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 				newModel:SetAttribute(name, value)
 			end
 		end
-		-- Warisi ketebalan efektif ujung jalan sumber agar perempatan langsung rata tanpa anak tangga
+		-- Warisi ketebalan & layout efektif ujung jalan sumber agar perempatan langsung rata tanpa anak tangga
+		local openLayout = RoadMath.getEndpointLayout(openEnd)
 		newModel:SetAttribute("RoadThickness", RoadMath.getEndpointThickness(openEnd))
-		local laneCount = sourceModel:GetAttribute("LaneCount")
-		local laneWidth = sourceModel:GetAttribute("LaneWidth")
-		newModel:SetAttribute("LaneCountZ", laneCount or 2)
-		newModel:SetAttribute("LaneWidthZ", laneWidth or 24)
-		newModel:SetAttribute("LaneCountX", laneCount or 2)
-		newModel:SetAttribute("LaneWidthX", laneWidth or 24)
+		local laneCount = openLayout.LaneCount
+		local laneWidth = openLayout.LaneWidth
+		local sidewalk = openLayout.SidewalkWidth
+		newModel:SetAttribute("LaneCountZ", laneCount)
+		newModel:SetAttribute("LaneWidthZ", laneWidth)
+		newModel:SetAttribute("LaneCountX", laneCount)
+		newModel:SetAttribute("LaneWidthX", laneWidth)
+		newModel:SetAttribute("SidewalkWidth", sidewalk)
+		if sidewalk > 0 then
+			newModel:SetAttribute("LastSidewalkWidth", sidewalk)
+		end
 		newModel:SetAttribute("IntersectionAngle", 90)
 		newModel:SetAttribute("ThroughRoad", true)
 
@@ -1278,11 +1497,11 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		-- corner radius of extra space. Path-like roads (a single lane with
 		-- no sidewalks, e.g. dirt/cobblestone/pebble paths) get tighter
 		-- corners: half a lane's radius.
-		local width = RoadMath.endpointWidth(openEnd)
-		local laneWidthNumber = if typeof(laneWidth) == "number" then laneWidth else 24
-		local sidewalk = sourceModel:GetAttribute("SidewalkWidth")
+		local width = openLayout.TotalWidth
+		local laneWidthNumber = laneWidth
 		local isPath = laneCount == 1 and sidewalk == 0
-		local boxSize = width + (if isPath then laneWidthNumber else 32)
+		local crossingRes = getIntersectionCrossingReserve(newModel)
+		local boxSize = width + (if isPath then laneWidthNumber else 32) + 2 * crossingRes
 		local size = Vector3.new(boxSize, 0, boxSize);
 		(newModel :: any).Size = size
 		-- ZMinus (local -Z) exit opposes the road end's actual face
@@ -1447,11 +1666,11 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		local startAngleVal = model:GetAttribute("IntersectionAngle")
 		local startAngle = if typeof(startAngleVal) == "number" then startAngleVal else 90
 		local wZ, wX = getIntersectionWidths(model)
-		local crossing = math.max((model:GetAttribute("CrossingWidth") :: number?) or 0, 0)
+		local crossingRes = getIntersectionCrossingReserve(model)
 		local pinX, pinZ = RoadMath.intersectionPinExtents(wZ, wX, startAngle)
 		local sz = (model :: any).Size :: Vector3
-		local minExtra = 2 * crossing + 16
-		local defaultExtra = 2 * crossing + 32
+		local minExtra = 2 * crossingRes + 16
+		local defaultExtra = 2 * crossingRes + 32
 		intersectionDrag = {
 			Model = model,
 			StartPivot = model:GetPivot(),
@@ -1665,20 +1884,38 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			for name, value in presetAttributes do
 				newModel:SetAttribute(name, value)
 			end
-		elseif selected and (template == nil or selected.Segment.Model ~= template.Model) then
-			-- With a selection, appearance follows the selected segment even
-			-- when the template for the geometry kind is some other segment
-			for name, value in selected.Segment.Model:GetAttributes() do
-				if not GEOMETRY_ATTRIBUTES[name] then
-					newModel:SetAttribute(name, value)
+		elseif selected then
+			-- Warisi tampilan & layout efektif node terpilih agar segmen baru rapi & seragam
+			if template == nil or selected.Segment.Model ~= template.Model then
+				for name, value in selected.Segment.Model:GetAttributes() do
+					if not GEOMETRY_ATTRIBUTES[name] then
+						newModel:SetAttribute(name, value)
+					end
 				end
 			end
-			if selected.Segment.Kind == "Intersection" then
-				local axis = if selected.Id == "XPlus" or selected.Id == "XMinus" then "X" else "Z"
-				newModel:SetAttribute("LaneCount", selected.Segment.Model:GetAttribute("LaneCount" .. axis) or 2)
-				newModel:SetAttribute("LaneWidth", selected.Segment.Model:GetAttribute("LaneWidth" .. axis) or 24)
-			end
-			width = RoadMath.endpointWidth(selected)
+			local selLayout = RoadMath.getEndpointLayout(selected)
+			newModel:SetAttribute("LaneCount", selLayout.LaneCount)
+			newModel:SetAttribute("LaneWidth", selLayout.LaneWidth)
+			newModel:SetAttribute("SidewalkWidth", selLayout.SidewalkWidth)
+			newModel:SetAttribute("RoadThickness", RoadMath.getEndpointThickness(selected))
+			width = selLayout.TotalWidth
+		end
+		-- Bersihkan override taper per-ujung agar segmen baru selalu mulai dengan lebar/tebal seragam
+		newModel:SetAttribute("RoadThicknessBlue", 0)
+		newModel:SetAttribute("RoadThicknessRed", 0)
+		newModel:SetAttribute("LaneCountBlue", 0)
+		newModel:SetAttribute("LaneCountRed", 0)
+		newModel:SetAttribute("LaneWidthBlue", 0)
+		newModel:SetAttribute("LaneWidthRed", 0)
+		newModel:SetAttribute("SidewalkWidthBlue", -1)
+		newModel:SetAttribute("SidewalkWidthRed", -1)
+		newModel:SetAttribute("CrosswalkMode", "Off")
+		newModel:SetAttribute("CrosswalkOffset", 0)
+		if not presetAttributes and not selected and template then
+			local baseLC = math.max(math.round((newModel:GetAttribute("LaneCount") :: number?) or 2), 1)
+			local baseLW = math.max((newModel:GetAttribute("LaneWidth") :: number?) or 24, 0.5)
+			local baseSW = math.max((newModel:GetAttribute("SidewalkWidth") :: number?) or 0, 0)
+			width = baseLC * baseLW + 2 * baseSW
 		end
 		if kind == "Bridge" then
 			newModel:SetAttribute("BridgePillarHeights", "")
@@ -2142,6 +2379,23 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			EdgeMarkLength = (m:GetAttribute("EdgeMarkLength") :: number?) or 8,
 			EdgeMarkGap = (m:GetAttribute("EdgeMarkGap") :: number?) or 10,
 			EdgeMarkOffset = (m:GetAttribute("EdgeMarkOffset") :: number?) or 2.2,
+			-- Zebra Cross / Crosswalk
+			CrosswalkMode = (m:GetAttribute("CrosswalkMode") :: string?) or "Off",
+			CrosswalkLength = (m:GetAttribute("CrosswalkLength") :: number?) or 10,
+			CrosswalkStripeWidth = (m:GetAttribute("CrosswalkStripeWidth") :: number?) or 2,
+			CrosswalkStripeGap = (m:GetAttribute("CrosswalkStripeGap") :: number?) or 2,
+			CrosswalkOffset = (m:GetAttribute("CrosswalkOffset") :: number?) or 0,
+			CrosswalkStopMode = (function()
+				local sm = m:GetAttribute("CrosswalkStopMode")
+				if typeof(sm) == "string" then
+					return sm
+				end
+				return if m:GetAttribute("CrosswalkStopLine") == false then "Off" else "Right"
+			end)(),
+			CrosswalkStopGap = (m:GetAttribute("CrosswalkStopGap") :: number?) or 4.5,
+			CrosswalkStopWidth = (m:GetAttribute("CrosswalkStopWidth") :: number?) or 1.4,
+			CrosswalkColor = readCol("CrosswalkColor", Color3.fromRGB(238, 238, 236)),
+			CrosswalkMaterial = readMat("CrosswalkMaterial", Enum.Material.Sand),
 			-- Kanstin / Curb Trotoar
 			CurbStyle = (m:GetAttribute("CurbStyle") :: string?) or "Off",
 			CurbColor1 = readCol("CurbColor1", Color3.fromRGB(236, 236, 236)),
@@ -2166,6 +2420,16 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			-- For intersections, the lane layout of the selected end's road
 			LaneCount = (m:GetAttribute("LaneCount" .. laneAxisSuffix) :: number?) or 1,
 			LaneWidth = (m:GetAttribute("LaneWidth" .. laneAxisSuffix) :: number?) or 16,
+			NodeLaneCount = RoadMath.getEndpointLayout(selected).LaneCount,
+			NodeLaneWidth = RoadMath.getEndpointLayout(selected).LaneWidth,
+			NodeSidewalkWidth = RoadMath.getEndpointLayout(selected).SidewalkWidth,
+			NodeTotalWidth = RoadMath.getEndpointLayout(selected).TotalWidth,
+			PartnerLaneCount = if partner then RoadMath.getEndpointLayout(partner).LaneCount else nil,
+			PartnerLaneWidth = if partner then RoadMath.getEndpointLayout(partner).LaneWidth else nil,
+			PartnerSidewalkWidth = if partner then RoadMath.getEndpointLayout(partner).SidewalkWidth else nil,
+			PartnerTotalWidth = if partner then RoadMath.getEndpointLayout(partner).TotalWidth else nil,
+			HasWidthTaper = RoadMath.hasWidthTaper(selected.Segment),
+			WidthTaperStyle = (m:GetAttribute("WidthTaperStyle") :: string?) or "Smooth",
 			RoadThickness = (m:GetAttribute("RoadThickness") :: number?) or 2,
 			NodeThickness = RoadMath.getEndpointThickness(selected),
 			PartnerThickness = if partner then RoadMath.getEndpointThickness(partner) else nil,
@@ -2184,8 +2448,9 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 						selected.Segment.WidthX or selected.Segment.Width,
 						angDeg
 					)
+					local crossingRes = getIntersectionCrossingReserve(m)
 					return math.max(0, math.round((selected.Segment.Size.X - 2 * pinX
-						- 2 * ((m:GetAttribute("CrossingWidth") :: number?) or 0)) * 50) / 100)
+						- 2 * crossingRes) * 50) / 100)
 				end
 				return math.round((selected.Segment.Size.X - selected.Segment.Width
 					- 2 * ((m:GetAttribute("CrossingWidth") :: number?) or 0)) * 50) / 100
@@ -2257,6 +2522,26 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		ensureRoaderGenerator(selected.Segment.Model, selected.Segment.Kind)
 		if selected.Segment.Kind == "Intersection" and name == "IntersectionAngle" and typeof(value) == "number" then
 			applyIntersectionAngleAndSize(selected.Segment.Model, value)
+		elseif selected.Segment.Kind == "Intersection"
+			and (name == "CrosswalkStopMode" or name == "CrosswalkStopGap" or name == "CrosswalkStopWidth")
+		then
+			local model = selected.Segment.Model
+			local oldRes = getIntersectionCrossingReserve(model)
+			model:SetAttribute(name, value)
+			local newRes = getIntersectionCrossingReserve(model)
+			if math.abs(newRes - oldRes) > 1e-4 then
+				local wZ, wX = getIntersectionWidths(model)
+				local angVal = model:GetAttribute("IntersectionAngle")
+				local curAngle = if typeof(angVal) == "number" then angVal else 90
+				local pinX, pinZ = RoadMath.intersectionPinExtents(wZ, wX, curAngle)
+				local size = (model :: any).Size :: Vector3
+				local delta = 2 * (newRes - oldRes)
+				;(model :: any).Size = Vector3.new(
+					math.max(2 * pinX + 2 * newRes, size.X + delta),
+					size.Y,
+					math.max(2 * pinZ + 2 * newRes, size.Z + delta)
+				)
+			end
 		elseif name == "RoadThickness" and typeof(value) == "number" then
 			local clamped = math.clamp(value, 0.2, 120)
 			local model = selected.Segment.Model
@@ -2430,6 +2715,122 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		changeSignal:Fire()
 	end
 
+	-- Tombol 1-klik untuk menghaluskan sambungan yang beda jumlah lajur, lebar lajur, atau lebar trotoar:
+	-- melandaikan ujung segmen terpilih agar pas 100% dengan layout ujung partner di sambungan.
+	function session.SmoothWidthTaperJoint()
+		local selected = getSelectedEndpoint()
+		local partner = getPartnerEndpoint()
+		if not selected or not partner then
+			return
+		end
+		local selLayout = RoadMath.getEndpointLayout(selected)
+		local partLayout = RoadMath.getEndpointLayout(partner)
+		if selLayout.LaneCount == partLayout.LaneCount
+			and math.abs(selLayout.LaneWidth - partLayout.LaneWidth) < 1e-3
+			and math.abs(selLayout.SidewalkWidth - partLayout.SidewalkWidth) < 1e-3
+		then
+			return
+		end
+		beginRecording("Smooth Width Taper Joint")
+		if selected.Segment.Kind == "Intersection" or selected.Segment.Kind == "Bridge" then
+			if partner.Segment.Kind ~= "Intersection" and partner.Segment.Kind ~= "Bridge" then
+				setEndpointEffectiveLayout(
+					partner.Segment,
+					partner.Id,
+					selLayout.LaneCount,
+					selLayout.LaneWidth,
+					selLayout.SidewalkWidth
+				)
+				pcall(function()
+					(partner.Segment.Model :: any):ForceGeneration()
+				end)
+			end
+		else
+			setEndpointEffectiveLayout(
+				selected.Segment,
+				selected.Id,
+				partLayout.LaneCount,
+				partLayout.LaneWidth,
+				partLayout.SidewalkWidth
+			)
+			pcall(function()
+				(selected.Segment.Model :: any):ForceGeneration()
+			end)
+		end
+		finishRecording()
+		updateDragger()
+		changeSignal:Fire()
+	end
+
+	-- Mengatur jumlah lajur, lebar lajur, atau lebar trotoar khusus di Node terpilih (membuat transisi
+	-- width/lane taper mulus di segmen ini, dan ikut menyamakan ujung partner Straight/Curve bila tersambung).
+	function session.SetNodeLayout(
+		field: "LaneCount" | "LaneWidth" | "SidewalkWidth",
+		value: number
+	): number?
+		local selected = getSelectedEndpoint()
+		if not selected or selected.Segment.Kind == "Intersection" or selected.Segment.Kind == "Bridge" then
+			return nil
+		end
+		local clamped: number
+		if field == "LaneCount" then
+			clamped = math.max(math.round(value), 1)
+		elseif field == "LaneWidth" then
+			clamped = math.max(value, 0.5)
+		else
+			clamped = math.max(value, 0)
+		end
+		local partner = getPartnerEndpoint()
+		beginRecording("Set Node " .. field)
+		local targetLanes = if field == "LaneCount" then clamped else nil
+		local targetLaneW = if field == "LaneWidth" then clamped else nil
+		local targetSwW = if field == "SidewalkWidth" then clamped else nil
+		setEndpointEffectiveLayout(selected.Segment, selected.Id, targetLanes, targetLaneW, targetSwW)
+		pcall(function()
+			(selected.Segment.Model :: any):ForceGeneration()
+		end)
+		if partner and partner.Segment.Kind ~= "Intersection" and partner.Segment.Kind ~= "Bridge" then
+			setEndpointEffectiveLayout(partner.Segment, partner.Id, targetLanes, targetLaneW, targetSwW)
+			pcall(function()
+				(partner.Segment.Model :: any):ForceGeneration()
+			end)
+		end
+		finishRecording()
+		updateDragger()
+		changeSignal:Fire()
+		return clamped
+	end
+
+	-- Menghapus semua width/lane/sidewalk taper pada segmen terpilih sehingga kedua ujung kembali seragam.
+	function session.ResetWidthTaper()
+		local selected = getSelectedEndpoint()
+		if not selected or selected.Segment.Kind == "Intersection" or selected.Segment.Kind == "Bridge" then
+			return
+		end
+		local model = selected.Segment.Model
+		local oldInfo = RoadMath.getSegmentInfo(model) or selected.Segment
+		beginRecording("Reset Width Taper")
+		ensureRoaderGenerator(model, oldInfo.Kind)
+		setEndLayoutAttribute(model, "LaneCount", "Blue", 0)
+		setEndLayoutAttribute(model, "LaneCount", "Red", 0)
+		setEndLayoutAttribute(model, "LaneWidth", "Blue", 0)
+		setEndLayoutAttribute(model, "LaneWidth", "Red", 0)
+		setEndLayoutAttribute(model, "SidewalkWidth", "Blue", -1)
+		setEndLayoutAttribute(model, "SidewalkWidth", "Red", -1)
+		local newInfo = RoadMath.getSegmentInfo(model)
+		if newInfo and math.abs(newInfo.Width - oldInfo.Width) > 1e-4 then
+			local sol = RoadMath.solveWidthChange(oldInfo, newInfo.Width)
+			;(model :: any).Size = sol.Size
+			model:PivotTo(sol.Pivot)
+		end
+		pcall(function()
+			(model :: any):ForceGeneration()
+		end)
+		finishRecording()
+		updateDragger()
+		changeSignal:Fire()
+	end
+
 	-- Change the lane layout (LaneCount/LaneWidth/SidewalkWidth), compensating
 	-- the bounds and pivot so both endpoints stay exactly where they are and
 	-- any joints stay sealed.
@@ -2459,21 +2860,27 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			ensureRoaderGenerator(model, "Intersection")
 			if name == "CornerRadius" then
 				-- The corner curve radius maps to box size beyond the skewed parallelogram's pin extents
-				local crossing = (model:GetAttribute("CrossingWidth") :: number?) or 0
-				local margin = 2 * math.max(value, 0) + 2 * math.max(crossing, 0)
+				local crossingRes = getIntersectionCrossingReserve(model)
+				local margin = 2 * math.max(value, 0) + 2 * crossingRes
 				local wZ, wX = roadWidths()
 				local pinX, pinZ = RoadMath.intersectionPinExtents(wZ, wX, curAngle)
 				local size = (model :: any).Size :: Vector3
 				;(model :: any).Size = Vector3.new(2 * pinX + margin, size.Y, 2 * pinZ + margin)
 			elseif name == "CrossingWidth" then
-				-- Crosswalks claim space at both ends of each road, so the
-				-- box grows by twice the width change on both axes
+				-- Crosswalks claim straight stub space (zebra + stop gap/width + margins) at every arm
+				local oldRes = getIntersectionCrossingReserve(model)
 				local newWidth = math.max(value, 0)
-				local oldWidth = (model:GetAttribute("CrossingWidth") :: number?) or 0
-				local delta = 2 * (newWidth - oldWidth)
 				model:SetAttribute("CrossingWidth", newWidth)
+				local newRes = getIntersectionCrossingReserve(model)
+				local delta = 2 * (newRes - oldRes)
+				local wZ, wX = roadWidths()
+				local pinX, pinZ = RoadMath.intersectionPinExtents(wZ, wX, curAngle)
 				local size = (model :: any).Size :: Vector3
-				;(model :: any).Size = Vector3.new(size.X + delta, size.Y, size.Z + delta)
+				;(model :: any).Size = Vector3.new(
+					math.max(2 * pinX + 2 * newRes, size.X + delta),
+					size.Y,
+					math.max(2 * pinZ + 2 * newRes, size.Z + delta)
+				)
 			else
 				local attrName = if name == "SidewalkWidth" then "SidewalkWidth" else name .. axis
 				local oldWZ, oldWX = roadWidths()
@@ -2502,15 +2909,9 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			changeSignal:Fire()
 			return
 		end
-		local layout: { [string]: number } = {
-			LaneCount = (model:GetAttribute("LaneCount") :: number?) or 2,
-			LaneWidth = (model:GetAttribute("LaneWidth") :: number?) or 24,
-			SidewalkWidth = (model:GetAttribute("SidewalkWidth") :: number?) or 8,
-		}
-		layout[name] = value
-		local newWidth = layout.LaneCount * layout.LaneWidth + 2 * layout.SidewalkWidth
+		local oldSegment = selected.Segment
 		beginRecording("Resize Road")
-		ensureRoaderGenerator(model, selected.Segment.Kind)
+		ensureRoaderGenerator(model, oldSegment.Kind)
 		if name == "SidewalkWidth" then
 			local prevSW = (model:GetAttribute("SidewalkWidth") :: number?) or 0
 			if value > 0 then
@@ -2520,9 +2921,30 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			end
 		end
 		model:SetAttribute(name, value)
-		local solution = RoadMath.solveWidthChange(selected.Segment, newWidth);
-		(model :: any).Size = solution.Size
-		model:PivotTo(solution.Pivot)
+		-- Rapikan override per-ujung bila nilainya sekarang sama dengan nilai dasar segmen
+		if oldSegment.Kind == "Straight" or oldSegment.Kind == "Curve" then
+			if name == "LaneCount" or name == "LaneWidth" or name == "SidewalkWidth" then
+				local typedName = name :: "LaneCount" | "LaneWidth" | "SidewalkWidth"
+				local sentinel = if typedName == "SidewalkWidth" then -1 else 0
+				for _, endId in { "Blue", "Red" } do
+					local attrName = RoadMath.layoutAttributeName(typedName, endId :: RoadMath.EndpointId)
+					local cur = model:GetAttribute(attrName)
+					if typeof(cur) == "number" and cur ~= sentinel and math.abs(cur - value) < 1e-3 then
+						model:SetAttribute(attrName, sentinel)
+					end
+				end
+			end
+		end
+		local newInfo = RoadMath.getSegmentInfo(model)
+		local newWidth = if newInfo then newInfo.Width else oldSegment.Width
+		if math.abs(newWidth - oldSegment.Width) > 1e-4 then
+			local solution = RoadMath.solveWidthChange(oldSegment, newWidth)
+			;(model :: any).Size = solution.Size
+			model:PivotTo(solution.Pivot)
+		end
+		pcall(function()
+			(model :: any):ForceGeneration()
+		end)
 		finishRecording()
 		updateDragger()
 		changeSignal:Fire()
@@ -2981,8 +3403,9 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			* ((newModel:GetAttribute("LaneWidthX") :: number?) or 24) + 2 * sidewalk
 		local laneWidthZ = (newModel:GetAttribute("LaneWidthZ") :: number?) or 24
 		local isPath = ((newModel:GetAttribute("LaneCountZ") :: number?) or 2) == 1 and sidewalk == 0
-		-- Default 16 stud corner radius for roads, half a lane for paths
-		local extra = if isPath then laneWidthZ else 32
+		-- Default 16 stud corner radius for roads, half a lane for paths, plus any active crosswalk reserve
+		local crossingRes = getIntersectionCrossingReserve(newModel)
+		local extra = (if isPath then laneWidthZ else 32) + 2 * crossingRes
 
 		local look = camera.CFrame.LookVector * Vector3.new(1, 0, 1)
 		look = if look.Magnitude > 0.01 then look.Unit else Vector3.zAxis

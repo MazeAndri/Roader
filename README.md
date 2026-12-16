@@ -15,13 +15,13 @@ Roader relies on Roblox Studio's **`ProceduralModel`** instance. Before using th
 ## What Roader Adds
 
 - **Four procedural segment types:**
-  - `StraightRoad` — lightweight single-part straight road geometry with grade and thickness-taper support.
-  - `CurveRoad` — smooth curved, graded, and banked road decks built from tight seam-free wedges.
-  - `RoadIntersection` — automatic T and X junctions with curved sidewalk corners, continuous edge markings, and skewed-angle auto-sizing.
+  - `StraightRoad` — lightweight straight road geometry with grade, thickness taper, and per-endpoint width/lane/sidewalk transitions.
+  - `CurveRoad` — smooth curved, graded, and banked road decks built from tight seam-free wedges with per-endpoint width/lane/sidewalk transitions.
+  - `RoadIntersection` — automatic T and X junctions with curved sidewalk corners, continuous edge markings, skewed-angle auto-sizing, and sidewalk-to-sidewalk zebra crosswalks.
   - `BridgeRoad` — flat-locked bridge spans with four superstructure styles (`Girder`, `Truss`, `Arch`, `CableStayed`) and three civil pillar styles (`Pier` with tapered pier caps and bearings, `Cutwater` river wall piers with pile caps, and masonry `Arch` viaducts with mitered wedge arch rings, flush end abutments, and stone cornices).
 - **Precision handles & alignment:** 3D `DraggerFramework` handles, live drag-to-extend, joint auto-snapping, `Auto Snap Straight`, 1-click `Snap Straight` / `Level`, and exact `Node Position (X, Y, Z)` editing.
-- **Solid thickness & smooth tapering:** Bottom-anchored `Road Thickness` (up to 120 studs, growing upward from `Y = 0`) plus 1-click `Smooth Taper` to blend mismatched thicknesses cleanly across connected joints.
-- **Sidewalks, markings & props:** Configurable left/right/both sidewalks with two-tone striped curbs, tile joints, sidewalk markers, independent `Center` / `Side` / `Edge` lane markings with dash sizing, guardrails, and roadside props (`Lamp`, `Bollard`).
+- **Solid thickness & smooth width/lane transitions:** Bottom-anchored `Road Thickness` (up to 120 studs, growing upward from `Y = 0`) with 1-click `Smooth Taper`, plus per-node `Lane Count`, `Lane Width`, and `Sidewalk Width` tapering (`Smooth` C1 / `Linear`, 1-click `Smooth Width`, and auto-taper on drag-snap).
+- **Sidewalks, markings, crosswalks & props:** Configurable left/right/both sidewalks with two-tone striped curbs, tile joints, sidewalk markers, independent `Center` / `Side` / `Edge` lane markings, customizable 3D **`Zebra` Crosswalks** with **Stop Line** modes (`Off` / `Full` / `Left` LHD / `Right` RHD), guardrails, and roadside props (`Lamp`, `Bollard`).
 - **Terrain & production tools:** `Snap Node to Terrain`, bridge-aware `Carve & Fill Terrain` (never fills dirt beneath bridges), and `Bake Roads` to convert procedural segments into static `Model`s ready for live places.
 
 ## Installation

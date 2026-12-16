@@ -664,4 +664,45 @@ return function(t: TestTypes.TestContext)
 		t.expect(math.abs(zs[2]) < 1e-4).toBe(true)
 		t.expect(math.abs(zs[3] - 48) < 1e-4).toBe(true)
 	end)
+
+	t.test("width taper: endpointLayout, endpointWidth, hasWidthTaper, and swappedAdjustValues", function()
+		local seg = makeSegment("Straight", Vector3.new(WIDTH, 0, 120), CFrame.identity);
+		(seg.Model :: any).attrs.LaneCount = 2;
+		(seg.Model :: any).attrs.LaneWidth = 16;
+		(seg.Model :: any).attrs.SidewalkWidth = 6;
+		(seg.Model :: any).attrs.LaneCountRed = 1;
+		(seg.Model :: any).attrs.LaneWidthRed = 12;
+		(seg.Model :: any).attrs.SidewalkWidthRed = 0
+
+		local info = RoadMath.getSegmentInfo(seg.Model)
+		t.expect(info ~= nil).toBe(true)
+		assert(info)
+		-- Blue = 2*16 + 2*6 = 44, Red = 1*12 + 0 = 12 -> Width ref = max(44, 12) = 44
+		t.expect(info.Width).toBe(44)
+		t.expect(info.WidthBlue).toBe(44)
+		t.expect(info.WidthRed).toBe(12)
+		t.expect(RoadMath.hasWidthTaper(info)).toBe(true)
+
+		local blue, red = RoadMath.getEndpoints(info)
+		t.expect(RoadMath.endpointWidth(blue)).toBe(44)
+		t.expect(RoadMath.endpointWidth(red)).toBe(12)
+		local blueLayout = RoadMath.getEndpointLayout(blue)
+		local redLayout = RoadMath.getEndpointLayout(red)
+		t.expect(blueLayout.LaneCount).toBe(2)
+		t.expect(blueLayout.LaneWidth).toBe(16)
+		t.expect(blueLayout.SidewalkWidth).toBe(6)
+		t.expect(redLayout.LaneCount).toBe(1)
+		t.expect(redLayout.LaneWidth).toBe(12)
+		t.expect(redLayout.SidewalkWidth).toBe(0)
+
+		local swapped = RoadMath.swappedAdjustValues(function(name)
+			return (seg.Model :: any).attrs[name]
+		end)
+		t.expect(swapped.LaneCountBlue).toBe(1)
+		t.expect(swapped.LaneCountRed).toBe(0)
+		t.expect(swapped.LaneWidthBlue).toBe(12)
+		t.expect(swapped.LaneWidthRed).toBe(0)
+		t.expect(swapped.SidewalkWidthBlue).toBe(0)
+		t.expect(swapped.SidewalkWidthRed).toBe(-1)
+	end)
 end

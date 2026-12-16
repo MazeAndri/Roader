@@ -132,6 +132,22 @@ return function(plugin: Plugin, panel: DockWidgetPluginGui, buttonClicked: Signa
 						session.SmoothTaperJoint()
 					end
 				end,
+				SetNodeLayout = function(field: "LaneCount" | "LaneWidth" | "SidewalkWidth", value: number): number?
+					if session then
+						return session.SetNodeLayout(field, value)
+					end
+					return value
+				end,
+				SmoothWidthTaperJoint = function()
+					if session then
+						session.SmoothWidthTaperJoint()
+					end
+				end,
+				ResetWidthTaper = function()
+					if session then
+						session.ResetWidthTaper()
+					end
+				end,
 				SetLaneMarkings = function(mode: string)
 					if session then
 						session.SetLaneMarkings(mode)

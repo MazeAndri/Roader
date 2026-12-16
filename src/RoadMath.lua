@@ -34,6 +34,9 @@ export type SegmentInfo = {
 	Model: Model, -- Actually a ProceduralModel
 	Kind: SegmentKind,
 	Width: number,
+	-- Lebar aktual masing-masing ujung untuk Straight/Curve yang memiliki width taper
+	WidthBlue: number?,
+	WidthRed: number?,
 	Size: Vector3,
 	Pivot: CFrame,
 	Flip: boolean,
@@ -42,6 +45,14 @@ export type SegmentInfo = {
 	WidthX: number?,
 	Angle: number?,
 	ThroughRoad: boolean?,
+}
+
+export type EndpointLayout = {
+	LaneCount: number,
+	LaneWidth: number,
+	SidewalkWidth: number,
+	RoadWidth: number,
+	TotalWidth: number,
 }
 
 export type Endpoint = {
@@ -119,12 +130,43 @@ function RoadMath.getSegmentInfo(instance: Instance): SegmentInfo?
 			Flip = false,
 		}
 	end
-	local laneWidth = getNumberAttribute(model, "LaneWidth", 24)
-	local laneCount = getNumberAttribute(model, "LaneCount", 2)
+	local laneWidth = math.max(getNumberAttribute(model, "LaneWidth", 24), 0.1)
+	local laneCount = math.max(math.round(getNumberAttribute(model, "LaneCount", 2)), 1)
+	local baseSw = math.max(sidewalkWidth, 0)
+	if kind == "Straight" or kind == "Curve" then
+		local rawLanesB = getNumberAttribute(model, "LaneCountBlue", 0)
+		local rawLanesR = getNumberAttribute(model, "LaneCountRed", 0)
+		local rawLaneWB = getNumberAttribute(model, "LaneWidthBlue", 0)
+		local rawLaneWR = getNumberAttribute(model, "LaneWidthRed", 0)
+		local rawSwB = getNumberAttribute(model, "SidewalkWidthBlue", -1)
+		local rawSwR = getNumberAttribute(model, "SidewalkWidthRed", -1)
+
+		local lanesB = if rawLanesB >= 1 then math.round(rawLanesB) else laneCount
+		local lanesR = if rawLanesR >= 1 then math.round(rawLanesR) else laneCount
+		local laneWB = if rawLaneWB > 0 then rawLaneWB else laneWidth
+		local laneWR = if rawLaneWR > 0 then rawLaneWR else laneWidth
+		local swB = if rawSwB >= 0 then rawSwB else baseSw
+		local swR = if rawSwR >= 0 then rawSwR else baseSw
+
+		local widthBlue = lanesB * laneWB + 2 * swB
+		local widthRed = lanesR * laneWR + 2 * swR
+		return {
+			Model = model,
+			Kind = kind,
+			-- Bounding box reference memakai lebar terbesar agar kedua ujung selalu berada
+			-- tepat pada titik jangkar localEndpointFrame dan tidak menembus batas model.
+			Width = math.max(widthBlue, widthRed),
+			WidthBlue = widthBlue,
+			WidthRed = widthRed,
+			Size = (model :: any).Size :: Vector3,
+			Pivot = model:GetPivot(),
+			Flip = model:GetAttribute("Flip") == true,
+		}
+	end
 	return {
 		Model = model,
 		Kind = kind,
-		Width = laneCount * laneWidth + 2 * sidewalkWidth,
+		Width = laneCount * laneWidth + 2 * baseSw,
 		Size = (model :: any).Size :: Vector3,
 		Pivot = model:GetPivot(),
 		Flip = model:GetAttribute("Flip") == true,
@@ -287,11 +329,82 @@ function RoadMath.allEndpoints(segment: SegmentInfo): { Endpoint }
 	return endpoints
 end
 
+-- Nama atribut layout per-ujung (LaneCountBlue/Red, LaneWidthBlue/Red, SidewalkWidthBlue/Red)
+function RoadMath.layoutAttributeName(
+	baseName: "LaneCount" | "LaneWidth" | "SidewalkWidth",
+	id: EndpointId
+): string
+	return baseName .. (if id == "Blue" then "Blue" else "Red")
+end
+
+-- Layout aktual (jumlah lajur, lebar per lajur, lebar trotoar, lebar aspal & total) pada sebuah endpoint.
+function RoadMath.getEndpointLayout(endpoint: Endpoint): EndpointLayout
+	local model = endpoint.Segment.Model
+	if endpoint.Segment.Kind == "Intersection" then
+		local axis = if endpoint.Id == "XPlus" or endpoint.Id == "XMinus" then "X" else "Z"
+		local lanes = math.max(math.round(getNumberAttribute(model, "LaneCount" .. axis, 2)), 1)
+		local laneW = math.max(getNumberAttribute(model, "LaneWidth" .. axis, 24), 0.1)
+		local swW = math.max(getNumberAttribute(model, "SidewalkWidth", 8), 0)
+		local roadW = lanes * laneW
+		return {
+			LaneCount = lanes,
+			LaneWidth = laneW,
+			SidewalkWidth = swW,
+			RoadWidth = roadW,
+			TotalWidth = roadW + 2 * swW,
+		}
+	end
+	local baseLanes = math.max(math.round(getNumberAttribute(model, "LaneCount", 2)), 1)
+	local baseLaneW = math.max(getNumberAttribute(model, "LaneWidth", 24), 0.1)
+	local baseSwW = math.max(getNumberAttribute(model, "SidewalkWidth", 8), 0)
+	if endpoint.Segment.Kind == "Bridge" then
+		local roadW = baseLanes * baseLaneW
+		return {
+			LaneCount = baseLanes,
+			LaneWidth = baseLaneW,
+			SidewalkWidth = baseSwW,
+			RoadWidth = roadW,
+			TotalWidth = roadW + 2 * baseSwW,
+		}
+	end
+	local suffix = if endpoint.Id == "Blue" then "Blue" else "Red"
+	local rawLanes = getNumberAttribute(model, "LaneCount" .. suffix, 0)
+	local rawLaneW = getNumberAttribute(model, "LaneWidth" .. suffix, 0)
+	local rawSwW = getNumberAttribute(model, "SidewalkWidth" .. suffix, -1)
+	local lanes = if rawLanes >= 1 then math.round(rawLanes) else baseLanes
+	local laneW = if rawLaneW > 0 then rawLaneW else baseLaneW
+	local swW = if rawSwW >= 0 then rawSwW else baseSwW
+	local roadW = lanes * laneW
+	return {
+		LaneCount = lanes,
+		LaneWidth = laneW,
+		SidewalkWidth = swW,
+		RoadWidth = roadW,
+		TotalWidth = roadW + 2 * swW,
+	}
+end
+
+-- True bila segmen Straight/Curve memiliki perbedaan jumlah lajur, lebar lajur, atau trotoar antar ujungnya.
+function RoadMath.hasWidthTaper(segment: SegmentInfo): boolean
+	if segment.Kind ~= "Straight" and segment.Kind ~= "Curve" then
+		return false
+	end
+	local blue = RoadMath.getEndpointLayout(RoadMath.getEndpoint(segment, "Blue"))
+	local red = RoadMath.getEndpointLayout(RoadMath.getEndpoint(segment, "Red"))
+	return blue.LaneCount ~= red.LaneCount
+		or math.abs(blue.LaneWidth - red.LaneWidth) > 1e-3
+		or math.abs(blue.SidewalkWidth - red.SidewalkWidth) > 1e-3
+end
+
 -- The road width at an endpoint (an intersection's X road can be a
--- different width than its Z road)
+-- different width than its Z road, and tapered roads have distinct end widths)
 function RoadMath.endpointWidth(endpoint: Endpoint): number
 	if endpoint.Id == "XPlus" or endpoint.Id == "XMinus" then
 		return endpoint.Segment.WidthX or endpoint.Segment.Width
+	elseif endpoint.Id == "Blue" and endpoint.Segment.WidthBlue ~= nil then
+		return endpoint.Segment.WidthBlue
+	elseif endpoint.Id == "Red" and endpoint.Segment.WidthRed ~= nil then
+		return endpoint.Segment.WidthRed
 	end
 	return endpoint.Segment.Width
 end
@@ -508,16 +621,25 @@ end
 -- over unchanged (yaw angles are frame independent for upright models);
 -- grade and bank negate because the travel direction through each geographic
 -- end reverses, preserving each face's actual world geometry.
-function RoadMath.swappedAdjustValues(get: (name: string) -> number): { [string]: number }
+function RoadMath.swappedAdjustValues(get: (name: string) -> number?): { [string]: number }
+	local function numOr(v: number?, fallback: number): number
+		return if typeof(v) == "number" then v else fallback
+	end
 	return {
-		AdjustBlueDir = get("AdjustRedDir"),
-		AdjustBlueGrade = -get("AdjustRedGrade"),
-		AdjustBlueBank = -get("AdjustRedBank"),
-		AdjustRedDir = get("AdjustBlueDir"),
-		AdjustRedGrade = -get("AdjustBlueGrade"),
-		AdjustRedBank = -get("AdjustBlueBank"),
-		RoadThicknessBlue = get("RoadThicknessRed"),
-		RoadThicknessRed = get("RoadThicknessBlue"),
+		AdjustBlueDir = numOr(get("AdjustRedDir"), 0),
+		AdjustBlueGrade = -numOr(get("AdjustRedGrade"), 0),
+		AdjustBlueBank = -numOr(get("AdjustRedBank"), 0),
+		AdjustRedDir = numOr(get("AdjustBlueDir"), 0),
+		AdjustRedGrade = -numOr(get("AdjustBlueGrade"), 0),
+		AdjustRedBank = -numOr(get("AdjustBlueBank"), 0),
+		RoadThicknessBlue = numOr(get("RoadThicknessRed"), 0),
+		RoadThicknessRed = numOr(get("RoadThicknessBlue"), 0),
+		LaneCountBlue = numOr(get("LaneCountRed"), 0),
+		LaneCountRed = numOr(get("LaneCountBlue"), 0),
+		LaneWidthBlue = numOr(get("LaneWidthRed"), 0),
+		LaneWidthRed = numOr(get("LaneWidthBlue"), 0),
+		SidewalkWidthBlue = numOr(get("SidewalkWidthRed"), -1),
+		SidewalkWidthRed = numOr(get("SidewalkWidthBlue"), -1),
 	}
 end
 

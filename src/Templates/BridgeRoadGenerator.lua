@@ -70,6 +70,18 @@ local defaultAttributes = {
 	EdgeMarkLength = 8,
 	EdgeMarkGap = 10,
 	EdgeMarkOffset = 2.2,
+	-- Konfigurasi Zebra Cross / Crosswalk di atas dek jembatan
+	CrosswalkMode = "Off",
+	CrosswalkLength = 10,
+	CrosswalkStripeWidth = 2,
+	CrosswalkStripeGap = 2,
+	CrosswalkOffset = 0,
+	CrosswalkStopMode = "Right",
+	CrosswalkStopGap = 4.5,
+	CrosswalkStopWidth = 1.4,
+	CrosswalkStopLine = true,
+	CrosswalkColor = Color3.fromRGB(238, 238, 236),
+	CrosswalkMaterial = Enum.Material.Sand,
 	-- Kanstin / Curb & Trotoar Marker + Nat Beton
 	CurbStyle = "Off",
 	CurbColor1 = Color3.fromRGB(236, 236, 236),
@@ -494,7 +506,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			local edgeCfg = readZone("EdgeMark", defEdgeStyle, legacyLaneCol, 1, legacyDashLen, legacyDashGap)
 
 			local laneMarkings = {}
-			local function addBundle(baseLat: number, cfg)
+			local function addBundle(baseLat: number, cfg, zoneKind: string?)
 				if cfg.style == "Off" then
 					return
 				end
@@ -512,45 +524,156 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							isDotted = cfg.style == "Dashed",
 							dashLength = cfg.length,
 							dashGap = cfg.gap,
+							zoneKind = zoneKind or "Side",
 						})
 					end
 				end
 			end
 
 			-- 1. Edge Marker: formula identik dengan StraightRoadGenerator agar 0.000 stud meleset di sambungan!
+			local edgeBundleHalf = 0
+			local edgeBaseLat = math.max(0.1, roadHalfWidth - 2.2)
 			do
 				local edgeN = edgeCfg.lines
 				local edgeW = edgeCfg.width
 				local edgePitch = edgeW + math.max(edgeW * 0.75, 0.35)
-				local edgeBundleHalf = ((edgeN - 1) * edgePitch + edgeW) * 0.5
+				edgeBundleHalf = ((edgeN - 1) * edgePitch + edgeW) * 0.5
 				local rawEdgeOffset = if type(attributes.EdgeMarkOffset) == "number" then attributes.EdgeMarkOffset else 2.2
 				local edgeOffset = math.clamp(rawEdgeOffset, 0, math.max(0, roadHalfWidth - edgeBundleHalf - 0.1))
-				local edgeBaseLat = math.max(0.1, roadHalfWidth - edgeOffset - edgeBundleHalf)
-				addBundle(-edgeBaseLat, edgeCfg)
-				addBundle(edgeBaseLat, edgeCfg)
+				edgeBaseLat = math.max(0.1, roadHalfWidth - edgeOffset - edgeBundleHalf)
+				addBundle(-edgeBaseLat, edgeCfg, "Edge")
+				addBundle(edgeBaseLat, edgeCfg, "Edge")
 			end
+
+			local centerBundleHalf = if centerCfg.style ~= "Off"
+				then (((centerCfg.lines - 1) * (centerCfg.width + math.max(centerCfg.width * 0.75, 0.35)) + centerCfg.width) * 0.5)
+				else 0
 
 			-- 2. Center & Side Markers (identik dengan StraightRoadGenerator)
 			local isOneWay = laneCount % 2 == 1
 			if not isOneWay or laneCount == 1 then
-				addBundle(0, centerCfg)
+				addBundle(0, centerCfg, "Center")
 			end
 			if laneCount >= 3 then
 				if not isOneWay then
 					local halfL = laneCount / 2
 					for i = 1, halfL - 1 do
-						addBundle(-i * laneWidth, sideCfg)
-						addBundle(i * laneWidth, sideCfg)
+						addBundle(-i * laneWidth, sideCfg, "Side")
+						addBundle(i * laneWidth, sideCfg, "Side")
 					end
 				else
 					local perSide = (laneCount - 1) / 2
 					local halfLW = laneWidth * 0.5
 					for i = 1, perSide do
 						local lat = halfLW + (i - 1) * laneWidth
-						addBundle(-lat, sideCfg)
-						addBundle(lat, sideCfg)
+						addBundle(-lat, sideCfg, "Side")
+						addBundle(lat, sideCfg, "Side")
 					end
 				end
+			end
+
+			-- 3. Zebra Cross / Crosswalk & Stop Line (Off / Full / Left LHD / Right RHD)
+			local cwMode = if type(attributes.CrosswalkMode) == "string" then attributes.CrosswalkMode else "Off"
+			local cwLength = math.clamp(if type(attributes.CrosswalkLength) == "number" then attributes.CrosswalkLength else 10, 2, 40)
+			local cwStripeW = math.clamp(if type(attributes.CrosswalkStripeWidth) == "number" then attributes.CrosswalkStripeWidth else 2, 0.4, 8)
+			local cwStripeGap = math.clamp(if type(attributes.CrosswalkStripeGap) == "number" then attributes.CrosswalkStripeGap else 2, 0.4, 8)
+			local cwOffset = math.clamp(if type(attributes.CrosswalkOffset) == "number" then attributes.CrosswalkOffset else 0, -250, 250)
+			local cwStopMode = if type(attributes.CrosswalkStopMode) == "string"
+				then attributes.CrosswalkStopMode
+				else (if attributes.CrosswalkStopLine == false then "Off" else "Right")
+			local cwStopGap = math.clamp(if type(attributes.CrosswalkStopGap) == "number" then attributes.CrosswalkStopGap else 4.5, 0.5, 30)
+			local cwStopW = math.clamp(if type(attributes.CrosswalkStopWidth) == "number" then attributes.CrosswalkStopWidth else 1.4, 0.4, 6)
+			local cwColor = resolveColor(attributes.CrosswalkColor, Color3.fromRGB(238, 238, 236))
+			local cwMaterial = resolveMaterial(attributes.CrosswalkMaterial, SAND)
+			local cwZones: { { sA: number, sB: number, stops: { { s: number, latSign: number } } } } = {}
+			local centerClips: { { number } } = {}
+			local sideClipsPos: { { number } } = {}
+			local sideClipsNeg: { { number } } = {}
+			if cwMode ~= "Off" and length >= 3 then
+				local END_MARGIN = 2.0
+				local CLIP_PAD = 1.4
+				local effLen = math.min(cwLength, math.max(2, length * (if cwMode == "BothEnds" then 0.4 else 0.85)))
+				local function pushZone(sA: number, sB: number, candidates: { { s: number, approachDir: number } })
+					if sB - sA < 0.8 then
+						return
+					end
+					table.insert(centerClips, { sA - CLIP_PAD, sB + CLIP_PAD })
+					table.insert(sideClipsPos, { sA - CLIP_PAD, sB + CLIP_PAD })
+					table.insert(sideClipsNeg, { sA - CLIP_PAD, sB + CLIP_PAD })
+					local validStops: { { s: number, latSign: number } } = {}
+					if cwStopMode ~= "Off" then
+						for _, cand in candidates do
+							local stS = cand.s
+							if stS >= cwStopW * 0.5 + 0.3 and stS <= length - cwStopW * 0.5 - 0.3 then
+								local latSign = 0
+								if cwStopMode == "Left" then
+									latSign = cand.approachDir
+								elseif cwStopMode == "Right" then
+									latSign = -cand.approachDir
+								end
+								table.insert(validStops, { s = stS, latSign = latSign })
+								local stClipA = stS - cwStopW * 0.5 - CLIP_PAD
+								local stClipB = stS + cwStopW * 0.5 + CLIP_PAD
+								if latSign == 0 then
+									table.insert(centerClips, { stClipA, stClipB })
+									table.insert(sideClipsPos, { stClipA, stClipB })
+									table.insert(sideClipsNeg, { stClipA, stClipB })
+								elseif latSign > 0 then
+									table.insert(sideClipsPos, { stClipA, stClipB })
+								else
+									table.insert(sideClipsNeg, { stClipA, stClipB })
+								end
+							end
+						end
+					end
+					table.insert(cwZones, { sA = sA, sB = sB, stops = validStops })
+				end
+				if cwMode == "Blue" or cwMode == "BothEnds" then
+					local sA = math.clamp(END_MARGIN + cwOffset, 0.3, math.max(0.3, length - effLen - 0.3))
+					local sB = math.min(length - 0.3, sA + effLen)
+					pushZone(sA, sB, { { s = sB + cwStopGap + cwStopW * 0.5, approachDir = -1 } })
+				end
+				if cwMode == "Red" or cwMode == "BothEnds" then
+					local sB = math.clamp(length - END_MARGIN - cwOffset, effLen + 0.3, length - 0.3)
+					local sA = math.max(0.3, sB - effLen)
+					pushZone(sA, sB, { { s = sA - cwStopGap - cwStopW * 0.5, approachDir = 1 } })
+				end
+				if cwMode == "Center" then
+					local halfL = effLen * 0.5
+					local sMid = math.clamp(length * 0.5 + cwOffset, halfL + 0.3, math.max(halfL + 0.3, length - halfL - 0.3))
+					local sA = math.max(0.3, sMid - halfL)
+					local sB = math.min(length - 0.3, sMid + halfL)
+					pushZone(sA, sB, {
+						{ s = sA - cwStopGap - cwStopW * 0.5, approachDir = 1 },
+						{ s = sB + cwStopGap + cwStopW * 0.5, approachDir = -1 },
+					})
+				end
+			end
+
+			local function subtractClips(s0: number, s1: number, clips: { { number } }): { { number } }
+				local segs: { { number } } = { { s0, s1 } }
+				for _, cl in clips do
+					local c0, c1 = cl[1], cl[2]
+					local nextSegs: { { number } } = {}
+					for _, seg in segs do
+						local a, b = seg[1], seg[2]
+						if c1 <= a or c0 >= b then
+							table.insert(nextSegs, seg)
+						else
+							if c0 > a + 0.05 then
+								table.insert(nextSegs, { a, c0 })
+							end
+							if c1 < b - 0.05 then
+								table.insert(nextSegs, { c1, b })
+							end
+						end
+					end
+					segs = nextSegs
+					if #segs == 0 then
+						break
+					end
+				end
+				return segs
 			end
 
 			local yRoadMark = hRoadTop + 0.05
@@ -581,26 +704,91 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			end
 
 			for _, m in laneMarkings do
+				local spans: { { number } } = { { 0, length } }
+				if #cwZones > 0 and m.zoneKind ~= "Edge" then
+					local clips = if m.zoneKind == "Center"
+						then centerClips
+						elseif m.lat >= 0 then sideClipsPos
+						else sideClipsNeg
+					spans = subtractClips(0, length, clips)
+				end
 				if m.isDotted then
 					local period = m.dashLength + m.dashGap
 					local phaseShift = -m.dashGap * 0.5
-					local a, b = phaseShift, length + phaseShift
 					local emitted = 0
-					for k = math.floor(a / period), math.floor(b / period) do
-						local cA = math.max(a, k * period)
-						local cB = math.min(b, k * period + m.dashLength)
-						if cB - cA > 0.05 then
-							local segL = cB - cA
-							local zMid = -halfZ + ((cA + cB) * 0.5 - phaseShift)
-							emitRoadMark(m.lat, zMid, segL, m, cA - k * period)
-							emitted += 1
-							if emitted >= 500 then
-								break
+					for _, sp in spans do
+						local a, b = sp[1] + phaseShift, sp[2] + phaseShift
+						for k = math.floor(a / period), math.floor(b / period) do
+							local cA = math.max(a, k * period)
+							local cB = math.min(b, k * period + m.dashLength)
+							if cB - cA > 0.05 then
+								local segL = cB - cA
+								local zMid = -halfZ + ((cA + cB) * 0.5 - phaseShift)
+								emitRoadMark(m.lat, zMid, segL, m, cA - k * period)
+								emitted += 1
+								if emitted >= 500 then
+									break
+								end
 							end
+						end
+						if emitted >= 500 then
+							break
 						end
 					end
 				else
-					emitRoadMark(m.lat, 0, length, m, 0)
+					for _, sp in spans do
+						local segL = sp[2] - sp[1]
+						if segL > 0.05 then
+							emitRoadMark(m.lat, -halfZ + (sp[1] + sp[2]) * 0.5, segL, m, sp[1])
+						end
+					end
+				end
+			end
+
+			if #cwZones > 0 then
+				local defaultMargin = math.min(1.5, roadHalfWidth * 0.16)
+				local cwSpan = roadHalfWidth - defaultMargin
+				if edgeCfg.style ~= "Off" then
+					local insideEdge = edgeBaseLat - edgeBundleHalf - 0.7
+					if insideEdge > roadHalfWidth * 0.35 then
+						cwSpan = math.min(cwSpan, insideEdge)
+					end
+				end
+				cwSpan = math.max(0.4, cwSpan)
+				local periodCW = cwStripeW + cwStripeGap
+				local count = math.max(1, math.floor((cwSpan * 2 + cwStripeGap) / periodCW))
+				local totalSpan = count * cwStripeW + (count - 1) * cwStripeGap
+				local startLat = -totalSpan * 0.5 + cwStripeW * 0.5
+				local cwCfg = { color = cwColor, material = cwMaterial, width = cwStripeW }
+				for _, z in cwZones do
+					local segL = z.sB - z.sA
+					local zMid = -halfZ + (z.sA + z.sB) * 0.5
+					for k = 0, count - 1 do
+						emitRoadMark(startLat + k * periodCW, zMid, segL, cwCfg, 0)
+					end
+					for _, stBar in z.stops do
+						local latA, latB
+						if stBar.latSign == 0 then
+							latA = -cwSpan
+							latB = cwSpan
+						else
+							local innerClear = math.min(centerBundleHalf + 0.65, cwSpan * 0.4)
+							latA = stBar.latSign * innerClear
+							latB = stBar.latSign * cwSpan
+						end
+						local barLen = math.abs(latB - latA)
+						if barLen >= 0.05 then
+							local stopPart = createPart(
+								"RoadMarking",
+								cwColor,
+								cwMaterial,
+								Vector3.new(barLen, MARK_THICKNESS, cwStopW),
+								CFrame.new((latA + latB) * 0.5, yRoadMark, -halfZ + stBar.s)
+							)
+							stopPart.CanCollide = false
+							stopPart.Parent = targetContainer
+						end
+					end
 				end
 			end
 		end
