@@ -148,6 +148,11 @@ return function(plugin: Plugin, panel: DockWidgetPluginGui, buttonClicked: Signa
 						session.ResetWidthTaper()
 					end
 				end,
+				ApplyHighwayPreset = function()
+					if session then
+						session.ApplyHighwayPreset()
+					end
+				end,
 				SetLaneMarkings = function(mode: string)
 					if session then
 						session.SetLaneMarkings(mode)

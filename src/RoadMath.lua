@@ -51,6 +51,8 @@ export type EndpointLayout = {
 	LaneCount: number,
 	LaneWidth: number,
 	SidewalkWidth: number,
+	MedianWidth: number,
+	ShoulderWidth: number,
 	RoadWidth: number,
 	TotalWidth: number,
 }
@@ -96,6 +98,17 @@ local function getNumberAttribute(model: Instance, name: string, default: number
 		return value
 	end
 	return default
+end
+
+-- Lebar ekstra dari pembatas tengah (Center Median) + bahu jalan luar (Hard Shoulder)
+-- untuk segmen Straight / Curve / Bridge. Wajib sinkron dengan ketiga generator!
+function RoadMath.getHighwayExtraWidth(model: Instance, minLaneCount: number): (number, number)
+	local medStyle = model:GetAttribute("MedianStyle")
+	local effMedW = if typeof(medStyle) == "string" and medStyle ~= "Off" and minLaneCount >= 2
+		then math.clamp(getNumberAttribute(model, "MedianWidth", 6), 2, 24)
+		else 0
+	local effShW = math.clamp(getNumberAttribute(model, "ShoulderWidth", 0), 0, 24)
+	return effMedW, effShW
 end
 
 function RoadMath.getSegmentInfo(instance: Instance): SegmentInfo?
@@ -147,9 +160,10 @@ function RoadMath.getSegmentInfo(instance: Instance): SegmentInfo?
 		local laneWR = if rawLaneWR > 0 then rawLaneWR else laneWidth
 		local swB = if rawSwB >= 0 then rawSwB else baseSw
 		local swR = if rawSwR >= 0 then rawSwR else baseSw
+		local effMedW, effShW = RoadMath.getHighwayExtraWidth(model, math.min(lanesB, lanesR))
 
-		local widthBlue = lanesB * laneWB + 2 * swB
-		local widthRed = lanesR * laneWR + 2 * swR
+		local widthBlue = lanesB * laneWB + effMedW + 2 * effShW + 2 * swB
+		local widthRed = lanesR * laneWR + effMedW + 2 * effShW + 2 * swR
 		return {
 			Model = model,
 			Kind = kind,
@@ -163,10 +177,11 @@ function RoadMath.getSegmentInfo(instance: Instance): SegmentInfo?
 			Flip = model:GetAttribute("Flip") == true,
 		}
 	end
+	local effMedW, effShW = RoadMath.getHighwayExtraWidth(model, laneCount)
 	return {
 		Model = model,
 		Kind = kind,
-		Width = laneCount * laneWidth + 2 * baseSw,
+		Width = laneCount * laneWidth + effMedW + 2 * effShW + 2 * baseSw,
 		Size = (model :: any).Size :: Vector3,
 		Pivot = model:GetPivot(),
 		Flip = model:GetAttribute("Flip") == true,
@@ -350,6 +365,8 @@ function RoadMath.getEndpointLayout(endpoint: Endpoint): EndpointLayout
 			LaneCount = lanes,
 			LaneWidth = laneW,
 			SidewalkWidth = swW,
+			MedianWidth = 0,
+			ShoulderWidth = 0,
 			RoadWidth = roadW,
 			TotalWidth = roadW + 2 * swW,
 		}
@@ -358,27 +375,36 @@ function RoadMath.getEndpointLayout(endpoint: Endpoint): EndpointLayout
 	local baseLaneW = math.max(getNumberAttribute(model, "LaneWidth", 24), 0.1)
 	local baseSwW = math.max(getNumberAttribute(model, "SidewalkWidth", 8), 0)
 	if endpoint.Segment.Kind == "Bridge" then
-		local roadW = baseLanes * baseLaneW
+		local effMedW, effShW = RoadMath.getHighwayExtraWidth(model, baseLanes)
+		local roadW = baseLanes * baseLaneW + effMedW + 2 * effShW
 		return {
 			LaneCount = baseLanes,
 			LaneWidth = baseLaneW,
 			SidewalkWidth = baseSwW,
+			MedianWidth = effMedW,
+			ShoulderWidth = effShW,
 			RoadWidth = roadW,
 			TotalWidth = roadW + 2 * baseSwW,
 		}
 	end
+	local rawLanesB = getNumberAttribute(model, "LaneCountBlue", 0)
+	local rawLanesR = getNumberAttribute(model, "LaneCountRed", 0)
+	local lanesB = if rawLanesB >= 1 then math.round(rawLanesB) else baseLanes
+	local lanesR = if rawLanesR >= 1 then math.round(rawLanesR) else baseLanes
+	local effMedW, effShW = RoadMath.getHighwayExtraWidth(model, math.min(lanesB, lanesR))
 	local suffix = if endpoint.Id == "Blue" then "Blue" else "Red"
-	local rawLanes = getNumberAttribute(model, "LaneCount" .. suffix, 0)
 	local rawLaneW = getNumberAttribute(model, "LaneWidth" .. suffix, 0)
 	local rawSwW = getNumberAttribute(model, "SidewalkWidth" .. suffix, -1)
-	local lanes = if rawLanes >= 1 then math.round(rawLanes) else baseLanes
+	local lanes = if endpoint.Id == "Blue" then lanesB else lanesR
 	local laneW = if rawLaneW > 0 then rawLaneW else baseLaneW
 	local swW = if rawSwW >= 0 then rawSwW else baseSwW
-	local roadW = lanes * laneW
+	local roadW = lanes * laneW + effMedW + 2 * effShW
 	return {
 		LaneCount = lanes,
 		LaneWidth = laneW,
 		SidewalkWidth = swW,
+		MedianWidth = effMedW,
+		ShoulderWidth = effShW,
 		RoadWidth = roadW,
 		TotalWidth = roadW + 2 * swW,
 	}

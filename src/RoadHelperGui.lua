@@ -149,41 +149,34 @@ local function getStatusMeta(state: createRoadSession.SelectionState): (string, 
 	end
 end
 
-local function StatusPanel(props: {
+-- Baris status padat 1 baris (dipasang Sticky di bawah header agar selalu terlihat saat ganti tab)
+local function StatusStrip(props: {
 	SelectionState: createRoadSession.SelectionState,
 	LayoutOrder: number?,
 })
-	local title, hint, dotColor, badge = getStatusMeta(props.SelectionState)
+	local title, _hint, dotColor, badge = getStatusMeta(props.SelectionState)
 	return e("Frame", {
-		Size = UDim2.fromScale(1, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundColor3 = Colors.SURFACE_CARD,
+		Size = UDim2.new(1, 0, 0, 26),
+		BackgroundColor3 = Colors.SURFACE_WELL,
 		BorderSizePixel = 0,
 		LayoutOrder = props.LayoutOrder,
 	}, {
-		Corner = e("UICorner", {
-			CornerRadius = UDim.new(0, 7),
+		BottomDivider = e("Frame", {
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.fromScale(0, 1),
+			Size = UDim2.new(1, 0, 0, 1),
+			BackgroundColor3 = Colors.DIVIDER,
+			BorderSizePixel = 0,
+			ZIndex = 2,
 		}),
-		Stroke = e("UIStroke", {
-			Color = Colors.BORDER_SUBTLE,
-			Thickness = 1,
-			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-		}),
-		Padding = e("UIPadding", {
-			PaddingTop = UDim.new(0, 8),
-			PaddingBottom = UDim.new(0, 8),
-			PaddingLeft = UDim.new(0, 10),
-			PaddingRight = UDim.new(0, 10),
-		}),
-		Layout = e("UIListLayout", {
-			SortOrder = Enum.SortOrder.LayoutOrder,
-			Padding = UDim.new(0, 4),
-		}),
-		TopRow = e("Frame", {
-			Size = UDim2.new(1, 0, 0, 16),
+		Row = e("Frame", {
+			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
-			LayoutOrder = 1,
 		}, {
+			Padding = e("UIPadding", {
+				PaddingLeft = UDim.new(0, 10),
+				PaddingRight = UDim.new(0, 10),
+			}),
 			RowLayout = e("UIListLayout", {
 				FillDirection = Enum.FillDirection.Horizontal,
 				VerticalAlignment = Enum.VerticalAlignment.Center,
@@ -191,7 +184,7 @@ local function StatusPanel(props: {
 				Padding = UDim.new(0, 7),
 			}),
 			Dot = e("Frame", {
-				Size = UDim2.fromOffset(8, 8),
+				Size = UDim2.fromOffset(7, 7),
 				BackgroundColor3 = dotColor,
 				BorderSizePixel = 0,
 				LayoutOrder = 1,
@@ -206,8 +199,9 @@ local function StatusPanel(props: {
 				TextColor3 = Colors.TEXT_PRIMARY,
 				Text = title,
 				TextXAlignment = Enum.TextXAlignment.Left,
-				Font = Enum.Font.GothamBold,
-				TextSize = 12,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				Font = Enum.Font.GothamMedium,
+				TextSize = 11,
 				LayoutOrder = 2,
 			}, {
 				Flex = e("UIFlexItem", {
@@ -218,9 +212,9 @@ local function StatusPanel(props: {
 				then e("TextLabel", {
 					Size = UDim2.fromOffset(0, 16),
 					AutomaticSize = Enum.AutomaticSize.X,
-					BackgroundColor3 = Colors.SURFACE_WELL,
+					BackgroundColor3 = Colors.SURFACE_CARD,
 					BorderSizePixel = 0,
-					TextColor3 = Colors.TEXT_MUTED,
+					TextColor3 = Colors.TEXT_SECONDARY,
 					Text = badge,
 					Font = Enum.Font.GothamBold,
 					TextSize = 10,
@@ -229,6 +223,11 @@ local function StatusPanel(props: {
 					Corner = e("UICorner", {
 						CornerRadius = UDim.new(0, 4),
 					}),
+					Stroke = e("UIStroke", {
+						Color = Colors.BORDER_SUBTLE,
+						Thickness = 1,
+						ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+					}),
 					Padding = e("UIPadding", {
 						PaddingLeft = UDim.new(0, 6),
 						PaddingRight = UDim.new(0, 6),
@@ -236,18 +235,124 @@ local function StatusPanel(props: {
 				})
 				else nil,
 		}),
-		Hint = e("TextLabel", {
-			Size = UDim2.new(1, 0, 0, 0),
-			AutomaticSize = Enum.AutomaticSize.Y,
+	})
+end
+
+type MainTabId = "Road" | "Style" | "Edge" | "Build" | "Tools"
+local MAIN_TABS: { { Id: MainTabId, Label: string, NeedsSelection: boolean } } = {
+	{ Id = "Road", Label = "Road", NeedsSelection = true },
+	{ Id = "Style", Label = "Style", NeedsSelection = true },
+	{ Id = "Edge", Label = "Edge", NeedsSelection = true },
+	{ Id = "Build", Label = "Build", NeedsSelection = false },
+	{ Id = "Tools", Label = "Tools", NeedsSelection = false },
+}
+
+local function MainTabButton(props: {
+	Label: string,
+	Active: boolean,
+	Disabled: boolean,
+	LayoutOrder: number,
+	OnClick: () -> (),
+})
+	local hovered, setHovered = React.useState(false)
+	local textColor = if props.Disabled
+		then Colors.DISABLED_GREY
+		elseif props.Active then Colors.TEXT_PRIMARY
+		elseif hovered then Colors.TEXT_SECONDARY
+		else Colors.TEXT_MUTED
+	local bgColor = if props.Active
+		then Colors.SURFACE_BG
+		elseif hovered and not props.Disabled then Colors.SURFACE_CARD
+		else Colors.SURFACE_HEADER
+
+	return e("TextButton", {
+		Size = UDim2.new(0, 0, 1, 0),
+		BackgroundColor3 = bgColor,
+		BorderSizePixel = 0,
+		Text = "",
+		AutoButtonColor = false,
+		LayoutOrder = props.LayoutOrder,
+		[React.Event.MouseButton1Click] = function()
+			if not props.Disabled then
+				props.OnClick()
+			end
+		end,
+		[React.Event.MouseEnter] = function()
+			setHovered(true)
+		end,
+		[React.Event.MouseLeave] = function()
+			setHovered(false)
+		end,
+	}, {
+		Flex = e("UIFlexItem", {
+			FlexMode = Enum.UIFlexMode.Fill,
+		}),
+		Label = e("TextLabel", {
+			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
-			TextColor3 = Colors.TEXT_MUTED,
-			Text = hint,
-			TextWrapped = true,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			Font = Enum.Font.Gotham,
+			Text = props.Label,
+			TextColor3 = textColor,
+			Font = if props.Active then Enum.Font.GothamBold else Enum.Font.GothamMedium,
 			TextSize = 11,
-			LineHeight = 1.2,
-			LayoutOrder = 2,
+		}),
+		Indicator = if props.Active
+			then e("Frame", {
+				AnchorPoint = Vector2.new(0.5, 1),
+				Position = UDim2.new(0.5, 0, 1, 0),
+				Size = UDim2.new(1, -8, 0, 2),
+				BackgroundColor3 = Colors.ACCENT_BLUE,
+				BorderSizePixel = 0,
+				ZIndex = 3,
+			}, {
+				Corner = e("UICorner", {
+					CornerRadius = UDim.new(1, 0),
+				}),
+			})
+			else nil,
+	})
+end
+
+local function MainTabBar(props: {
+	ActiveTab: MainTabId,
+	HasSelection: boolean,
+	OnSelect: (MainTabId) -> (),
+	LayoutOrder: number?,
+})
+	local buttons: { [string]: any } = {
+		Layout = e("UIListLayout", {
+			FillDirection = Enum.FillDirection.Horizontal,
+			SortOrder = Enum.SortOrder.LayoutOrder,
+		}),
+	}
+	for idx, tab in MAIN_TABS do
+		buttons[tab.Id] = e(MainTabButton, {
+			Label = tab.Label,
+			Active = props.ActiveTab == tab.Id,
+			Disabled = tab.NeedsSelection and not props.HasSelection,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.OnSelect(tab.Id)
+			end,
+		})
+	end
+
+	return e("Frame", {
+		Size = UDim2.new(1, 0, 0, 30),
+		BackgroundColor3 = Colors.SURFACE_HEADER,
+		BorderSizePixel = 0,
+		LayoutOrder = props.LayoutOrder,
+	}, {
+		Row = e("Frame", {
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+		}, buttons),
+		BottomDivider = e("Frame", {
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.fromScale(0, 1),
+			Size = UDim2.new(1, 0, 0, 1),
+			BackgroundColor3 = Colors.DIVIDER,
+			BorderSizePixel = 0,
+			ZIndex = 2,
 		}),
 	})
 end
@@ -302,7 +407,8 @@ local function ParametersPanel(props: {
 	if (state :: any).SegmentKind == "Bridge" then
 		local s = state :: any
 		return e(SubPanel, {
-			Title = "Transform",
+			Title = "",
+			Flat = true,
 			Padding = UDim.new(0, 6),
 			LayoutOrder = props.LayoutOrder,
 		}, {
@@ -342,7 +448,8 @@ local function ParametersPanel(props: {
 	end
 	if (state :: any).SegmentKind == "Intersection" then
 		return e(SubPanel, {
-			Title = "Transform",
+			Title = "",
+			Flat = true,
 			Padding = UDim.new(0, 6),
 			LayoutOrder = props.LayoutOrder,
 		}, {
@@ -371,7 +478,8 @@ local function ParametersPanel(props: {
 	local nextOrder = createNextOrder()
 	nextOrder() -- reservasi LayoutOrder = 1 untuk NodePosition
 	return e(SubPanel, {
-		Title = "Transform",
+		Title = "",
+		Flat = true,
 		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
@@ -571,7 +679,8 @@ local function BridgePanel(props: {
 
 	local nextOrder = createNextOrder()
 	return e(SubPanel, {
-		Title = "Bridge Structure",
+		Title = "",
+		Flat = true,
 		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
@@ -779,6 +888,7 @@ local function RoadSurfacePanel(props: {
 
 	return e(SubPanel, {
 		Title = "Road Surface",
+		Flat = true,
 		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
@@ -961,6 +1071,7 @@ local function LaneMarkingsPanel(props: {
 
 	return e(SubPanel, {
 		Title = "Road Markings",
+		Flat = true,
 		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
@@ -1344,11 +1455,19 @@ local SIDEWALK_ALIGNS = { "Inner", "Center", "Outer" }
 local CURB_STYLES = { "Off", "Solid", "Striped" }
 local TAPER_STYLES = { "Smooth", "Linear" }
 local GUARDRAIL_MODES = { "None", "Left", "Right", "Both" }
+local GUARDRAIL_STYLES = { "Metal", "Jersey" }
+local MEDIAN_STYLES = { "Off", "Jersey", "Guardrail", "Island" }
+local MEDIAN_PROP_MODES = {
+	{ Id = "Off", Label = "Off" },
+	{ Id = "DoubleLamp", Label = "Double Lamp" },
+	{ Id = "Reflector", Label = "Reflector" },
+}
 local PROP_MODES = {
 	{ Id = "None", Label = "None" },
 	{ Id = "StreetLamp", Label = "Lamp" },
 	{ Id = "Bollard", Label = "Bollard" },
 }
+local PROP_SIDE_MODES = { "Both", "Zigzag", "Left", "Right" }
 
 local function SizingPanel(props: {
 	SelectionState: createRoadSession.SelectionState,
@@ -1429,7 +1548,8 @@ local function SizingPanel(props: {
 	end
 
 	return e(SubPanel, {
-		Title = "Sizing",
+		Title = "",
+		Flat = true,
 		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
@@ -1728,7 +1848,8 @@ local function SidewalkPanel(props: {
 	local showMarker = enabled and activeTab == "Marker"
 
 	return e(SubPanel, {
-		Title = "Sidewalk",
+		Title = "",
+		Flat = true,
 		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
@@ -2039,6 +2160,164 @@ local function SidewalkPanel(props: {
 	})
 end
 
+-- Kartu Highway & Center Median: pembatas tengah (Jersey / Guardrail / Island), Lampu Median 2-lengan, & Hard Shoulder
+local function HighwayPanel(props: {
+	SelectionState: createRoadSession.SelectionState,
+	SetSegmentAttribute: (name: string, value: any) -> (),
+	ApplyHighwayPreset: () -> (),
+	LayoutOrder: number?,
+})
+	local state = props.SelectionState
+	if state.Kind == "none" or (state :: any).SegmentKind == "Intersection" then
+		return nil :: any
+	end
+	local s = state :: any
+	local medianStyle: string = s.MedianStyle or "Off"
+	local medianActive = medianStyle ~= "Off"
+	local medianProps: string = s.MedianProps or "Off"
+	local shoulderW: number = s.ShoulderWidth or 0
+
+	local medianChips: { [string]: any } = {}
+	for idx, mode in MEDIAN_STYLES do
+		medianChips[mode] = e(ChipForToggle, {
+			Text = mode,
+			IsCurrent = medianStyle == mode,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.SetSegmentAttribute("MedianStyle", mode)
+			end,
+		})
+	end
+
+	local medPropChips: { [string]: any } = {}
+	for idx, item in MEDIAN_PROP_MODES do
+		medPropChips[item.Id] = e(ChipForToggle, {
+			Text = item.Label,
+			IsCurrent = medianProps == item.Id,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.SetSegmentAttribute("MedianProps", item.Id)
+			end,
+		})
+	end
+
+	return e(SubPanel, {
+		Title = "",
+		Flat = true,
+		Padding = UDim.new(0, 6),
+		LayoutOrder = props.LayoutOrder,
+	}, {
+		QuickApplyBtn = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "Convert this road segment into a full divided highway (charcoal Asphalt, Concrete Jersey Median, Double-Arm Lamps, 8 st Hard Shoulders, and Guardrails) while keeping both endpoints locked in place.",
+			}),
+			LayoutOrder = 1,
+			Subject = e(OperationButton, {
+				Text = "Apply Highway Style",
+				Color = Colors.ACCENT_BLUE,
+				HoverColor = Colors.ACCENT_BLUE_HOVER,
+				Disabled = false,
+				Height = 26,
+				OnClick = props.ApplyHighwayPreset,
+			}),
+		}),
+		MedianLabel = e(FieldSubLabel, { Text = "Center Median", LayoutOrder = 2 }),
+		MedianRow = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "\u{2022} <b>Off</b>: undivided road.\n\u{2022} <b>Jersey</b>: stepped concrete highway barrier + cat-eye reflectors.\n\u{2022} <b>Guardrail</b>: double-sided steel W-beam median.\n\u{2022} <b>Island</b>: raised curbed median island (Grass / Concrete).\nAdds width automatically without squeezing lanes.",
+			}),
+			LayoutOrder = 3,
+			Subject = e(SegmentedTrack, { Children = medianChips }),
+		}),
+		MedianWidthInput = if medianActive
+			then e(NumberInput, {
+				Label = "Median Width",
+				Unit = "st",
+				Value = (s.MedianWidth :: number?) or 6,
+				LayoutOrder = 4,
+				ValueEntered = function(value: number): number?
+					local w = math.clamp(value, 2, 24)
+					props.SetSegmentAttribute("MedianWidth", w)
+					return w
+				end,
+			})
+			else nil,
+		MedianPropsLabel = if medianActive
+			then e(FieldSubLabel, { Text = "Median Props", LayoutOrder = 5 })
+			else nil,
+		MedianPropsRow = if medianActive
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "\u{2022} <b>Double Lamp</b>: tall 20-stud dual-arm highway street lights along the median.\n\u{2022} <b>Reflector</b>: amber highway delineator posts.",
+				}),
+				LayoutOrder = 6,
+				Subject = e(SegmentedTrack, { Children = medPropChips }),
+			})
+			else nil,
+		MedianSpacingInput = if medianActive and medianProps ~= "Off"
+			then e(NumberInput, {
+				Label = "Prop Spacing",
+				Unit = "st",
+				Value = (s.MedianPropSpacing :: number?) or 72,
+				LayoutOrder = 7,
+				ValueEntered = function(value: number): number?
+					local sp = math.clamp(value, 20, 200)
+					props.SetSegmentAttribute("MedianPropSpacing", sp)
+					return sp
+				end,
+			})
+			else nil,
+		MedianColorInput = if medianActive and (medianStyle == "Jersey" or medianStyle == "Island")
+			then e(ColorInput, {
+				Label = if medianStyle == "Island" then "Island Color" else "Barrier Color",
+				Value = s.MedianColor,
+				Swatches = SURFACE_SWATCHES,
+				LayoutOrder = 8,
+				ValueChanged = function(c: Color3)
+					props.SetSegmentAttribute("MedianColor", c)
+				end,
+			})
+			else nil,
+		MedianMaterialInput = if medianActive and (medianStyle == "Jersey" or medianStyle == "Island")
+			then e(MaterialInput, {
+				Label = if medianStyle == "Island" then "Island Mat." else "Barrier Mat.",
+				Value = s.MedianMaterial,
+				LayoutOrder = 9,
+				ValueChanged = function(mat: Enum.Material)
+					props.SetSegmentAttribute("MedianMaterial", mat)
+				end,
+			})
+			else nil,
+		ShoulderInput = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "Paved Hard Shoulder (emergency lane) width in studs added outside the outer Edge line on both sides. Zero disables shoulders.",
+			}),
+			LayoutOrder = 10,
+			Subject = e(NumberInput, {
+				Label = "Hard Shoulder",
+				Unit = "st",
+				Value = shoulderW,
+				ValueEntered = function(value: number): number?
+					local w = math.clamp(value, 0, 24)
+					props.SetSegmentAttribute("ShoulderWidth", w)
+					return w
+				end,
+			}),
+		}),
+		ShoulderColorInput = if shoulderW > 0.01
+			then e(ColorInput, {
+				Label = "Shoulder Color",
+				Value = s.ShoulderColor,
+				Swatches = SURFACE_SWATCHES,
+				LayoutOrder = 11,
+				ValueChanged = function(c: Color3)
+					props.SetSegmentAttribute("ShoulderColor", c)
+				end,
+			})
+			else nil,
+	})
+end
+
 local function RoadsidePanel(props: {
 	SelectionState: createRoadSession.SelectionState,
 	SetSegmentAttribute: (name: string, value: any) -> (),
@@ -2048,14 +2327,30 @@ local function RoadsidePanel(props: {
 	if state.Kind == "none" or (state :: any).SegmentKind == "Intersection" then
 		return nil :: any
 	end
+	local s = state :: any
+	local isBridge = s.SegmentKind == "Bridge"
+	local guardrailMode: string = s.Guardrail or "None"
+	local guardrailStyle: string = s.GuardrailStyle or "Metal"
 	local railChips: { [string]: any } = {}
 	for idx, mode in GUARDRAIL_MODES do
 		railChips[mode] = e(ChipForToggle, {
 			Text = mode,
-			IsCurrent = (state :: any).Guardrail == mode,
+			IsCurrent = guardrailMode == mode,
 			LayoutOrder = idx,
 			OnClick = function()
 				props.SetSegmentAttribute("Guardrail", mode)
+			end,
+		})
+	end
+
+	local railStyleChips: { [string]: any } = {}
+	for idx, st in GUARDRAIL_STYLES do
+		railStyleChips[st] = e(ChipForToggle, {
+			Text = st,
+			IsCurrent = guardrailStyle == st,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.SetSegmentAttribute("GuardrailStyle", st)
 			end,
 		})
 	end
@@ -2064,7 +2359,7 @@ local function RoadsidePanel(props: {
 	for idx, item in PROP_MODES do
 		propChips[item.Id] = e(ChipForToggle, {
 			Text = item.Label,
-			IsCurrent = (state :: any).AutoProps == item.Id,
+			IsCurrent = s.AutoProps == item.Id,
 			LayoutOrder = idx,
 			OnClick = function()
 				props.SetSegmentAttribute("AutoProps", item.Id)
@@ -2072,39 +2367,77 @@ local function RoadsidePanel(props: {
 		})
 	end
 
+	local propSide: string = s.PropSide or "Both"
+	local propSideChips: { [string]: any } = {}
+	for idx, side in PROP_SIDE_MODES do
+		propSideChips[side] = e(ChipForToggle, {
+			Text = side,
+			IsCurrent = propSide == side,
+			LayoutOrder = idx,
+			OnClick = function()
+				props.SetSegmentAttribute("PropSide", side)
+			end,
+		})
+	end
+
 	return e(SubPanel, {
-		Title = "Guardrail & Props",
+		Title = "",
+		Flat = true,
 		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
-		GuardrailLabel = e(FieldSubLabel, { Text = "Guardrail", LayoutOrder = 1 }),
+		GuardrailLabel = e(FieldSubLabel, { Text = "Guardrail / Barrier", LayoutOrder = 1 }),
 		GuardrailRow = e(HelpGui.WithHelpIcon, {
 			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Add metallic guardrails along the Left, Right, or Both outer edges of the road.",
+				HelpRichText = "Add outer Guardrails or Concrete Jersey Barriers along the Left, Right, or Both outer edges of the road.",
 			}),
 			LayoutOrder = 2,
 			Subject = e(SegmentedTrack, { Children = railChips }),
 		}),
-		PropsLabel = e(FieldSubLabel, { Text = "Roadside Props", LayoutOrder = 3 }),
-		PropsRow = e(HelpGui.WithHelpIcon, {
-			Help = e(HelpGui.BasicTooltip, {
-				HelpRichText = "Automatically place Street Lamps or Bollards along the outer edge of this segment.",
-			}),
-			LayoutOrder = 4,
-			Subject = e(SegmentedTrack, { Children = propChips }),
-		}),
-		PropSpacingInput = if (state :: any).AutoProps ~= "None"
+		GuardrailStyleLabel = if not isBridge and guardrailMode ~= "None"
+			then e(FieldSubLabel, { Text = "Outer Barrier Style", LayoutOrder = 3 })
+			else nil,
+		GuardrailStyleRow = if not isBridge and guardrailMode ~= "None"
 			then e(HelpGui.WithHelpIcon, {
 				Help = e(HelpGui.BasicTooltip, {
-					HelpRichText = "Distance in studs between roadside props along the segment.",
+					HelpRichText = "\u{2022} <b>Metal</b>: steel W-beam guardrail with posts & reflectors.\n\u{2022} <b>Jersey</b>: stepped concrete highway side barrier.",
 				}),
-				LayoutOrder = 5,
+				LayoutOrder = 4,
+				Subject = e(SegmentedTrack, { Children = railStyleChips }),
+			})
+			else nil,
+		PropsLabel = e(FieldSubLabel, { Text = "Roadside Props", LayoutOrder = 5 }),
+		PropsRow = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "Automatically place cylindrical cobra-head Street Lamps or Bollards symmetrically along the outer edges of this segment.",
+			}),
+			LayoutOrder = 6,
+			Subject = e(SegmentedTrack, { Children = propChips }),
+		}),
+		PropSideLabel = if s.AutoProps ~= "None"
+			then e(FieldSubLabel, { Text = "Prop Side", LayoutOrder = 7 })
+			else nil,
+		PropSideRow = if s.AutoProps ~= "None"
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "\u{2022} <b>Both</b>: symmetrical pairs on both sides (matches Median Props).\n\u{2022} <b>Zigzag</b>: alternating Left/Right.\n\u{2022} <b>Left / Right</b>: single side only.",
+				}),
+				LayoutOrder = 8,
+				Subject = e(SegmentedTrack, { Children = propSideChips }),
+			})
+			else nil,
+		PropSpacingInput = if s.AutoProps ~= "None"
+			then e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Symmetric spacing in studs between roadside props (uses the same centered spacing math as Median Props so lamps align 1:1).",
+				}),
+				LayoutOrder = 9,
 				Subject = e(NumberInput, {
 					Label = "Prop Spacing",
 					Unit = "st",
-					Value = (state :: any).PropSpacing,
+					Value = s.PropSpacing,
 					ValueEntered = function(value: number): number?
-						local sp = math.clamp(value, 12, 160)
+						local sp = math.clamp(value, 12, 200)
 						props.SetSegmentAttribute("PropSpacing", sp)
 						return sp
 					end,
@@ -2124,6 +2457,7 @@ local function ToolsPanel(props: {
 	local hasSel = props.SelectionState.Kind ~= "none"
 	return e(SubPanel, {
 		Title = "Terrain & Bake",
+		Flat = true,
 		Padding = UDim.new(0, 6),
 		LayoutOrder = props.LayoutOrder,
 	}, {
@@ -2171,12 +2505,10 @@ local function AddPanel(props: {
 	AddIntersection: (throughRoad: boolean) -> (),
 	LayoutOrder: number?,
 })
-	if props.SelectionState.Kind ~= "none" then
-		return nil :: any
-	end
 	local nextOrder = createNextOrder()
 	return e(SubPanel, {
 		Title = "Add Segment",
+		Flat = true,
 		Padding = UDim.new(0, 7),
 		LayoutOrder = props.LayoutOrder,
 	}, {
@@ -2327,6 +2659,71 @@ local function PresetTile(props: {
 		Corner = e("UICorner", {
 			CornerRadius = UDim.new(0, 6),
 		}),
+		HighwayGraphic = if preset.Image == "" and preset.Key == "Highway"
+			then e("Frame", {
+				Size = UDim2.fromScale(1, 1),
+				BackgroundTransparency = 1,
+				ClipsDescendants = true,
+			}, {
+				OuterJerseyL = e("Frame", {
+					Size = UDim2.new(0, 3, 1, 0),
+					Position = UDim2.fromScale(0, 0),
+					BackgroundColor3 = Color3.fromRGB(184, 188, 194),
+					BorderSizePixel = 0,
+				}),
+				OuterJerseyR = e("Frame", {
+					AnchorPoint = Vector2.new(1, 0),
+					Size = UDim2.new(0, 3, 1, 0),
+					Position = UDim2.fromScale(1, 0),
+					BackgroundColor3 = Color3.fromRGB(184, 188, 194),
+					BorderSizePixel = 0,
+				}),
+				ShoulderL = e("Frame", {
+					Size = UDim2.new(0.11, 0, 1, 0),
+					Position = UDim2.new(0, 3, 0, 0),
+					BackgroundColor3 = Color3.fromRGB(72, 76, 82),
+					BorderSizePixel = 0,
+				}),
+				ShoulderR = e("Frame", {
+					AnchorPoint = Vector2.new(1, 0),
+					Size = UDim2.new(0.11, 0, 1, 0),
+					Position = UDim2.new(1, -3, 0, 0),
+					BackgroundColor3 = Color3.fromRGB(72, 76, 82),
+					BorderSizePixel = 0,
+				}),
+				EdgeL = e("Frame", {
+					Size = UDim2.new(0, 2, 1, 0),
+					Position = UDim2.new(0.11, 3, 0, 0),
+					BackgroundColor3 = Color3.fromRGB(238, 238, 238),
+					BorderSizePixel = 0,
+				}),
+				EdgeR = e("Frame", {
+					Size = UDim2.new(0, 2, 1, 0),
+					Position = UDim2.new(0.89, -5, 0, 0),
+					BackgroundColor3 = Color3.fromRGB(238, 238, 238),
+					BorderSizePixel = 0,
+				}),
+				MedianLineL = e("Frame", {
+					Size = UDim2.new(0, 2, 1, 0),
+					Position = UDim2.new(0.5, -9, 0, 0),
+					BackgroundColor3 = Color3.fromRGB(238, 238, 238),
+					BorderSizePixel = 0,
+				}),
+				MedianJersey = e("Frame", {
+					AnchorPoint = Vector2.new(0.5, 0),
+					Size = UDim2.new(0, 5, 1, 0),
+					Position = UDim2.fromScale(0.5, 0),
+					BackgroundColor3 = Color3.fromRGB(184, 188, 194),
+					BorderSizePixel = 0,
+				}),
+				MedianLineR = e("Frame", {
+					Size = UDim2.new(0, 2, 1, 0),
+					Position = UDim2.new(0.5, 7, 0, 0),
+					BackgroundColor3 = Color3.fromRGB(238, 238, 238),
+					BorderSizePixel = 0,
+				}),
+			})
+			else nil,
 		Stroke = e("UIStroke", {
 			Color = if props.Selected
 				then Colors.ACCENT_BLUE
@@ -2377,9 +2774,6 @@ local function PresetsPanel(props: {
 	UpdatedSettings: () -> (),
 	LayoutOrder: number?,
 })
-	if props.SelectionState.Kind ~= "none" then
-		return nil :: any
-	end
 	local tiles: { [string]: any } = {
 		Layout = e("UIGridLayout", {
 			CellSize = UDim2.new(0.5, -3, 0, 56),
@@ -2400,7 +2794,8 @@ local function PresetsPanel(props: {
 		})
 	end
 	return e(SubPanel, {
-		Title = "Preset",
+		Title = "Preset (For New Segments)",
+		Flat = true,
 		LayoutOrder = props.LayoutOrder,
 	}, {
 		Grid = e("Frame", {
@@ -2411,31 +2806,54 @@ local function PresetsPanel(props: {
 	})
 end
 
--- Tombol Close simpel 1 warna datar + teks bersih (tanpa stroke)
-local function CloseButton(props: {
+-- Footer sticky di bawah panel (tombol Close selalu mudah dijangkau tanpa perlu scroll)
+local function StickyCloseFooter(props: {
 	HandleAction: (string) -> (),
-	LayoutOrder: number?,
 })
 	return e("Frame", {
 		Size = UDim2.fromScale(1, 0),
-		BackgroundTransparency = 1,
-		LayoutOrder = props.LayoutOrder,
 		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = Colors.SURFACE_HEADER,
+		BorderSizePixel = 0,
 	}, {
-		Padding = e("UIPadding", {
-			PaddingTop = UDim.new(0, 2),
-			PaddingBottom = UDim.new(0, 4),
+		Corner = e("UICorner", {
+			CornerRadius = UDim.new(0, 10),
 		}),
-		CancelButton = e(OperationButton, {
-			Text = "Close Roader",
-			Color = Colors.DANGER_BG,
-			HoverColor = Colors.DANGER_BG_HOVER,
-			TextColor = Colors.DANGER_TEXT,
-			Disabled = false,
-			Height = 30,
-			OnClick = function()
-				props.HandleAction("cancel")
-			end,
+		TopMask = e("Frame", {
+			Size = UDim2.new(1, 0, 0, 10),
+			BackgroundColor3 = Colors.SURFACE_HEADER,
+			BorderSizePixel = 0,
+			ZIndex = 1,
+		}),
+		TopDivider = e("Frame", {
+			Size = UDim2.new(1, 0, 0, 1),
+			BackgroundColor3 = Colors.DIVIDER,
+			BorderSizePixel = 0,
+			ZIndex = 3,
+		}),
+		Inner = e("Frame", {
+			Size = UDim2.fromScale(1, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1,
+			ZIndex = 2,
+		}, {
+			Padding = e("UIPadding", {
+				PaddingTop = UDim.new(0, 7),
+				PaddingBottom = UDim.new(0, 8),
+				PaddingLeft = UDim.new(0, 10),
+				PaddingRight = UDim.new(0, 10),
+			}),
+			CancelButton = e(OperationButton, {
+				Text = "Close Roader",
+				Color = Colors.DANGER_BG,
+				HoverColor = Colors.DANGER_BG_HOVER,
+				TextColor = Colors.DANGER_TEXT,
+				Disabled = false,
+				Height = 28,
+				OnClick = function()
+					props.HandleAction("cancel")
+				end,
+			}),
 		}),
 	})
 end
@@ -2456,6 +2874,7 @@ local function RoadHelperGui(props: {
 	SetNodeLayout: (field: "LaneCount" | "LaneWidth" | "SidewalkWidth", value: number) -> number?,
 	SmoothWidthTaperJoint: () -> (),
 	ResetWidthTaper: () -> (),
+	ApplyHighwayPreset: () -> (),
 	SetLaneMarkings: (mode: string) -> (),
 	SetSizing: (name: string, value: number) -> (),
 	SnapToTerrain: () -> (),
@@ -2468,7 +2887,240 @@ local function RoadHelperGui(props: {
 	HandleAction: (string) -> (),
 	Panelized: boolean,
 })
+	local hasSelection = props.SelectionState.Kind ~= "none"
+	local segKind: string? = if hasSelection then (props.SelectionState :: any).SegmentKind else nil
+	local isBridge = segKind == "Bridge"
+	local isIntersection = segKind == "Intersection"
+
+	local activeTab, setActiveTab = React.useState((if hasSelection then "Road" else "Build") :: MainTabId)
+	local roadSubTab, setRoadSubTab = React.useState("Shape")
+	local edgeSubTab, setEdgeSubTab = React.useState("Highway")
+	local lastEditTabRef = React.useRef("Road" :: MainTabId)
+	local prevHasSelRef = React.useRef(hasSelection)
+
+	-- Auto-switch tab pintar saat memilih / melepas node jalan agar tidak pernah menatap tab kosong
+	React.useEffect(function()
+		if hasSelection and not prevHasSelRef.current then
+			if activeTab == "Build" or activeTab == "Tools" then
+				setActiveTab(lastEditTabRef.current)
+			end
+		elseif not hasSelection and prevHasSelRef.current then
+			if activeTab == "Road" or activeTab == "Style" or activeTab == "Edge" then
+				lastEditTabRef.current = activeTab
+				setActiveTab("Build")
+			end
+		end
+		prevHasSelRef.current = hasSelection
+	end, { hasSelection, activeTab })
+
+	local effectiveTab: MainTabId = if not hasSelection and (activeTab == "Road" or activeTab == "Style" or activeTab == "Edge")
+		then "Build"
+		else activeTab
+	local effectiveRoadSub = if roadSubTab == "Bridge" and not isBridge then "Shape" else roadSubTab
+	local effectiveEdgeSub = if isIntersection then "Sidewalk" else edgeSubTab
+
+	local function handleTabSelect(tab: MainTabId)
+		if tab == "Road" or tab == "Style" or tab == "Edge" then
+			lastEditTabRef.current = tab
+		end
+		setActiveTab(tab)
+	end
+
+	-- Sub-pill khusus di dalam tab Road (Shape | Size [| Bridge]) & tab Edge (Highway | Sidewalk | Barrier)
+	local roadSubChips: { [string]: any } = {
+		Shape = e(ChipForToggle, {
+			Text = "Shape",
+			IsCurrent = effectiveRoadSub == "Shape",
+			LayoutOrder = 1,
+			OnClick = function()
+				setRoadSubTab("Shape")
+			end,
+		}),
+		Size = e(ChipForToggle, {
+			Text = "Size",
+			IsCurrent = effectiveRoadSub == "Size",
+			LayoutOrder = 2,
+			OnClick = function()
+				setRoadSubTab("Size")
+			end,
+		}),
+		Bridge = if isBridge
+			then e(ChipForToggle, {
+				Text = "Bridge",
+				IsCurrent = effectiveRoadSub == "Bridge",
+				LayoutOrder = 3,
+				OnClick = function()
+					setRoadSubTab("Bridge")
+				end,
+			})
+			else nil,
+	}
+
+	local edgeSubChips: { [string]: any } = {
+		Highway = e(ChipForToggle, {
+			Text = "Highway",
+			IsCurrent = effectiveEdgeSub == "Highway",
+			LayoutOrder = 1,
+			OnClick = function()
+				setEdgeSubTab("Highway")
+			end,
+		}),
+		Sidewalk = e(ChipForToggle, {
+			Text = "Sidewalk",
+			IsCurrent = effectiveEdgeSub == "Sidewalk",
+			LayoutOrder = 2,
+			OnClick = function()
+				setEdgeSubTab("Sidewalk")
+			end,
+		}),
+		Barrier = e(ChipForToggle, {
+			Text = "Barrier",
+			IsCurrent = effectiveEdgeSub == "Barrier",
+			LayoutOrder = 3,
+			OnClick = function()
+				setEdgeSubTab("Barrier")
+			end,
+		}),
+	}
+
 	local nextOrder = createNextOrder()
+	local tabBody: { [string]: any } = {}
+	if effectiveTab == "Road" then
+		tabBody.RoadSubBar = e(SegmentedTrack, {
+			Children = roadSubChips,
+			LayoutOrder = nextOrder(),
+		})
+		if effectiveRoadSub == "Shape" then
+			tabBody.ParametersPanel = e(ParametersPanel, {
+				SelectionState = props.SelectionState,
+				CurrentSettings = props.CurrentSettings,
+				UpdatedSettings = props.UpdatedSettings,
+				SetAdjustValue = props.SetAdjustValue,
+				SetNodePositionAxis = props.SetNodePositionAxis,
+				SetBridgeLength = props.SetBridgeLength,
+				SetBridgeHeading = props.SetBridgeHeading,
+				SnapStraight = props.SnapStraight,
+				LevelSegment = props.LevelSegment,
+				SetBlend = props.SetBlend,
+				SetSegmentAttribute = props.SetSegmentAttribute,
+				LayoutOrder = nextOrder(),
+			})
+		elseif effectiveRoadSub == "Size" then
+			tabBody.SizingPanel = e(SizingPanel, {
+				SelectionState = props.SelectionState,
+				SetSizing = props.SetSizing,
+				SetSegmentAttribute = props.SetSegmentAttribute,
+				SetNodeThickness = props.SetNodeThickness,
+				SmoothTaperJoint = props.SmoothTaperJoint,
+				SetNodeLayout = props.SetNodeLayout,
+				SmoothWidthTaperJoint = props.SmoothWidthTaperJoint,
+				ResetWidthTaper = props.ResetWidthTaper,
+				LayoutOrder = nextOrder(),
+			})
+		elseif effectiveRoadSub == "Bridge" then
+			tabBody.BridgePanel = e(BridgePanel, {
+				SelectionState = props.SelectionState,
+				SetSegmentAttribute = props.SetSegmentAttribute,
+				LayoutOrder = nextOrder(),
+			})
+		end
+	elseif effectiveTab == "Style" then
+		tabBody.RoadSurfacePanel = e(RoadSurfacePanel, {
+			SelectionState = props.SelectionState,
+			SetSegmentAttribute = props.SetSegmentAttribute,
+			LayoutOrder = nextOrder(),
+		})
+		tabBody.StyleDiv = e(SubtleDivider, {
+			LayoutOrder = nextOrder(),
+		})
+		tabBody.LaneMarkingsPanel = e(LaneMarkingsPanel, {
+			SelectionState = props.SelectionState,
+			SetLaneMarkings = props.SetLaneMarkings,
+			SetSegmentAttribute = props.SetSegmentAttribute,
+			SetSizing = props.SetSizing,
+			LayoutOrder = nextOrder(),
+		})
+	elseif effectiveTab == "Edge" then
+		if not isIntersection then
+			tabBody.EdgeSubBar = e(SegmentedTrack, {
+				Children = edgeSubChips,
+				LayoutOrder = nextOrder(),
+			})
+		end
+		if effectiveEdgeSub == "Highway" and not isIntersection then
+			tabBody.HighwayPanel = e(HighwayPanel, {
+				SelectionState = props.SelectionState,
+				SetSegmentAttribute = props.SetSegmentAttribute,
+				ApplyHighwayPreset = props.ApplyHighwayPreset,
+				LayoutOrder = nextOrder(),
+			})
+		elseif effectiveEdgeSub == "Barrier" and not isIntersection then
+			tabBody.RoadsidePanel = e(RoadsidePanel, {
+				SelectionState = props.SelectionState,
+				SetSegmentAttribute = props.SetSegmentAttribute,
+				LayoutOrder = nextOrder(),
+			})
+		else
+			tabBody.SidewalkPanel = e(SidewalkPanel, {
+				SelectionState = props.SelectionState,
+				SetSizing = props.SetSizing,
+				SetNodeLayout = props.SetNodeLayout,
+				SetSegmentAttribute = props.SetSegmentAttribute,
+				LayoutOrder = nextOrder(),
+			})
+		end
+	elseif effectiveTab == "Build" then
+		tabBody.AddPanel = e(AddPanel, {
+			SelectionState = props.SelectionState,
+			CurrentSettings = props.CurrentSettings,
+			UpdatedSettings = props.UpdatedSettings,
+			AddSegment = props.AddSegment,
+			AddIntersection = props.AddIntersection,
+			LayoutOrder = nextOrder(),
+		})
+		tabBody.BuildDiv = e(SubtleDivider, {
+			LayoutOrder = nextOrder(),
+		})
+		tabBody.PresetsPanel = e(PresetsPanel, {
+			SelectionState = props.SelectionState,
+			CurrentSettings = props.CurrentSettings,
+			UpdatedSettings = props.UpdatedSettings,
+			LayoutOrder = nextOrder(),
+		})
+	elseif effectiveTab == "Tools" then
+		tabBody.ToolsPanel = e(ToolsPanel, {
+			SelectionState = props.SelectionState,
+			SnapToTerrain = props.SnapToTerrain,
+			CarveFillTerrain = props.CarveFillTerrain,
+			BakeRoads = props.BakeRoads,
+			LayoutOrder = nextOrder(),
+		})
+	end
+
+	local stickyTop = e("Frame", {
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+	}, {
+		Layout = e("UIListLayout", {
+			SortOrder = Enum.SortOrder.LayoutOrder,
+		}),
+		Status = e(StatusStrip, {
+			SelectionState = props.SelectionState,
+			LayoutOrder = 1,
+		}),
+		Tabs = e(MainTabBar, {
+			ActiveTab = effectiveTab,
+			HasSelection = hasSelection,
+			OnSelect = handleTabSelect,
+			LayoutOrder = 2,
+		}),
+	})
+
+	local stickyBottom = e(StickyCloseFooter, {
+		HandleAction = props.HandleAction,
+	})
+
 	return e(PluginGui, {
 		Config = ROADHELPER_CONFIG,
 		State = {
@@ -2478,91 +3130,9 @@ local function RoadHelperGui(props: {
 			HandleAction = props.HandleAction,
 			Panelized = props.Panelized,
 		},
-	}, {
-		StatusPanel = e(StatusPanel, {
-			SelectionState = props.SelectionState,
-			LayoutOrder = nextOrder(),
-		}),
-		ParametersPanel = e(ParametersPanel, {
-			SelectionState = props.SelectionState,
-			CurrentSettings = props.CurrentSettings,
-			UpdatedSettings = props.UpdatedSettings,
-			SetAdjustValue = props.SetAdjustValue,
-			SetNodePositionAxis = props.SetNodePositionAxis,
-			SetBridgeLength = props.SetBridgeLength,
-			SetBridgeHeading = props.SetBridgeHeading,
-			SnapStraight = props.SnapStraight,
-			LevelSegment = props.LevelSegment,
-			SetBlend = props.SetBlend,
-			SetSegmentAttribute = props.SetSegmentAttribute,
-			LayoutOrder = nextOrder(),
-		}),
-		BridgePanel = e(BridgePanel, {
-			SelectionState = props.SelectionState,
-			SetSegmentAttribute = props.SetSegmentAttribute,
-			LayoutOrder = nextOrder(),
-		}),
-		RoadSurfacePanel = e(RoadSurfacePanel, {
-			SelectionState = props.SelectionState,
-			SetSegmentAttribute = props.SetSegmentAttribute,
-			LayoutOrder = nextOrder(),
-		}),
-		LaneMarkingsPanel = e(LaneMarkingsPanel, {
-			SelectionState = props.SelectionState,
-			SetLaneMarkings = props.SetLaneMarkings,
-			SetSegmentAttribute = props.SetSegmentAttribute,
-			SetSizing = props.SetSizing,
-			LayoutOrder = nextOrder(),
-		}),
-		SizingPanel = e(SizingPanel, {
-			SelectionState = props.SelectionState,
-			SetSizing = props.SetSizing,
-			SetSegmentAttribute = props.SetSegmentAttribute,
-			SetNodeThickness = props.SetNodeThickness,
-			SmoothTaperJoint = props.SmoothTaperJoint,
-			SetNodeLayout = props.SetNodeLayout,
-			SmoothWidthTaperJoint = props.SmoothWidthTaperJoint,
-			ResetWidthTaper = props.ResetWidthTaper,
-			LayoutOrder = nextOrder(),
-		}),
-		SidewalkPanel = e(SidewalkPanel, {
-			SelectionState = props.SelectionState,
-			SetSizing = props.SetSizing,
-			SetNodeLayout = props.SetNodeLayout,
-			SetSegmentAttribute = props.SetSegmentAttribute,
-			LayoutOrder = nextOrder(),
-		}),
-		RoadsidePanel = e(RoadsidePanel, {
-			SelectionState = props.SelectionState,
-			SetSegmentAttribute = props.SetSegmentAttribute,
-			LayoutOrder = nextOrder(),
-		}),
-		AddPanel = e(AddPanel, {
-			SelectionState = props.SelectionState,
-			CurrentSettings = props.CurrentSettings,
-			UpdatedSettings = props.UpdatedSettings,
-			AddSegment = props.AddSegment,
-			AddIntersection = props.AddIntersection,
-			LayoutOrder = nextOrder(),
-		}),
-		PresetsPanel = e(PresetsPanel, {
-			SelectionState = props.SelectionState,
-			CurrentSettings = props.CurrentSettings,
-			UpdatedSettings = props.UpdatedSettings,
-			LayoutOrder = nextOrder(),
-		}),
-		ToolsPanel = e(ToolsPanel, {
-			SelectionState = props.SelectionState,
-			SnapToTerrain = props.SnapToTerrain,
-			CarveFillTerrain = props.CarveFillTerrain,
-			BakeRoads = props.BakeRoads,
-			LayoutOrder = nextOrder(),
-		}),
-		CloseButton = e(CloseButton, {
-			HandleAction = props.HandleAction,
-			LayoutOrder = nextOrder(),
-		}),
-	})
+		StickyTop = stickyTop,
+		StickyBottom = stickyBottom,
+	}, tabBody)
 end
 
 return RoadHelperGui

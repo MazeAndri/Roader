@@ -24,8 +24,19 @@ local defaultAttributes = {
 	SidewalkHeight = 0.6,
 	SidewalkSide = "Both",
 	Guardrail = "None",
+	GuardrailStyle = "Metal",
 	AutoProps = "None",
+	PropSide = "Both",
 	PropSpacing = 40,
+	-- Konfigurasi Highway: Center Median (Jersey / Guardrail / Island), Lampu Median, & Bahu Jalan
+	MedianStyle = "Off",
+	MedianWidth = 6,
+	MedianColor = Color3.fromRGB(168, 172, 178),
+	MedianMaterial = Enum.Material.Concrete,
+	MedianProps = "Off",
+	MedianPropSpacing = 72,
+	ShoulderWidth = 0,
+	ShoulderColor = Color3.fromRGB(72, 76, 82),
 	-- Atribut khusus jembatan (BridgeRoad)
 	BridgeStyle = "Girder",
 	BridgeStructureHeight = 26,
@@ -111,7 +122,11 @@ local defaultAttributes = {
 
 local SMOOTH = Enum.SurfaceType.Smooth
 local SAND = Enum.Material.Sand
-local MARK_THICKNESS = 0.04
+local MARK_THICKNESS = 0.05
+-- Pusat marka tepat di setengah tebal (+0.025) agar sisi bawah persis 0.000 di atas aspal (0 melayang, 0 overlap)
+local MARK_Y_OFFSET = MARK_THICKNESS * 0.5
+local JOINT_THICKNESS = 0.02
+local JOINT_Y_OFFSET = JOINT_THICKNESS * 0.5
 local CENTER_OFFSET = 1
 local EDGE_INSET = 2.6
 
@@ -236,7 +251,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local sidewalkSide = if type(attributes.SidewalkSide) == "string" then attributes.SidewalkSide else "Both"
 		local guardrail = if type(attributes.Guardrail) == "string" then attributes.Guardrail else "None"
 		local autoProps = if type(attributes.AutoProps) == "string" then attributes.AutoProps else "None"
-		local propSpacing = math.clamp(if type(attributes.PropSpacing) == "number" then attributes.PropSpacing else 40, 12, 160)
+		local propSide = if type(attributes.PropSide) == "string" then attributes.PropSide else "Both"
+		local propSpacing = math.clamp(if type(attributes.PropSpacing) == "number" then attributes.PropSpacing else 40, 12, 200)
 
 		local roadColor = resolveColor(attributes.RoadColor, Color3.fromRGB(128, 128, 136))
 		local roadMaterial = resolveMaterial(attributes.RoadMaterial, Enum.Material.Concrete)
@@ -264,10 +280,28 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local pillarColor = resolveColor(attributes.BridgePillarColor, Color3.fromRGB(156, 163, 175))
 		local pillarMat = resolveMaterial(attributes.BridgePillarMaterial, Enum.Material.Concrete)
 
+		-- Konfigurasi Highway (Center Median & Hard Shoulder): wajib sinkron dengan RoadMath.getHighwayExtraWidth
+		local medianStyle = if type(attributes.MedianStyle) == "string" then attributes.MedianStyle else "Off"
+		local rawMedianW = math.clamp(if type(attributes.MedianWidth) == "number" then attributes.MedianWidth else 6, 2, 24)
+		local effMedianW = if medianStyle ~= "Off" and laneCount >= 2 then rawMedianW else 0
+		local medHalf = effMedianW * 0.5
+		local medianProps = if type(attributes.MedianProps) == "string" then attributes.MedianProps else "Off"
+		local medianPropSpacing = math.clamp(if type(attributes.MedianPropSpacing) == "number" then attributes.MedianPropSpacing else 72, 20, 200)
+		local effShoulderW = math.clamp(if type(attributes.ShoulderWidth) == "number" then attributes.ShoulderWidth else 0, 0, 24)
+		local shoulderColor = resolveColor(attributes.ShoulderColor, roadColor:Lerp(Color3.fromRGB(115, 120, 128), 0.22))
+		local medianColor = resolveColor(
+			attributes.MedianColor,
+			if medianStyle == "Island" then Color3.fromRGB(76, 110, 56) else Color3.fromRGB(168, 172, 178)
+		)
+		local medianMaterial = resolveMaterial(
+			attributes.MedianMaterial,
+			if medianStyle == "Island" then Enum.Material.Grass else Enum.Material.Concrete
+		)
+
 		-- Dimensi dek jembatan (selalu lurus & datar, dasar di bottom = 0)
 		local length = math.max(size.Z, 16)
 		local halfZ = length * 0.5
-		local width = laneCount * laneWidth + 2 * sidewalkWidth
+		local width = laneCount * laneWidth + effMedianW + 2 * effShoulderW + 2 * sidewalkWidth
 		local halfWidth = width * 0.5
 		local roadHalfWidth = halfWidth - sidewalkWidth
 		local bottom = -size.Y * 0.5 -- selalu 0 karena Size.Y = 0
@@ -282,16 +316,38 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		end
 
 		------------------------------------------------------------------------
-		-- 1. DEK ASPAL & TROTOAR + KANSTIN + NAT + MARKA TROTOAR
+		-- 1. DEK ASPAL (+ BAHU JALAN) & TROTOAR + KANSTIN + NAT + MARKA TROTOAR
 		------------------------------------------------------------------------
-		local asphalt = createPart(
-			"Fill",
-			roadColor,
-			roadMaterial,
-			Vector3.new(roadHalfWidth * 2, roadThickness, length),
-			CFrame.new(0, bottom + roadThickness * 0.5, 0)
-		)
-		asphalt.Parent = targetContainer
+		if effShoulderW > 0.01 then
+			local mainHalf = math.max(0.1, roadHalfWidth - effShoulderW)
+			local mainDeck = createPart(
+				"Fill",
+				roadColor,
+				roadMaterial,
+				Vector3.new(mainHalf * 2, roadThickness, length),
+				CFrame.new(0, bottom + roadThickness * 0.5, 0)
+			)
+			mainDeck.Parent = targetContainer
+			for _, sgn in { -1, 1 } do
+				local shPart = createPart(
+					"Fill",
+					shoulderColor,
+					roadMaterial,
+					Vector3.new(effShoulderW, roadThickness, length),
+					CFrame.new(sgn * (mainHalf + effShoulderW * 0.5), bottom + roadThickness * 0.5, 0)
+				)
+				shPart.Parent = targetContainer
+			end
+		else
+			local asphalt = createPart(
+				"Fill",
+				roadColor,
+				roadMaterial,
+				Vector3.new(roadHalfWidth * 2, roadThickness, length),
+				CFrame.new(0, bottom + roadThickness * 0.5, 0)
+			)
+			asphalt.Parent = targetContainer
+		end
 
 		local curbStyle = if type(attributes.CurbStyle) == "string" then attributes.CurbStyle else "Off"
 		local curbColor1 = resolveColor(attributes.CurbColor1, Color3.fromRGB(236, 236, 236))
@@ -392,8 +448,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							"SidewalkJoint",
 							jointColor,
 							Enum.Material.SmoothPlastic,
-							Vector3.new(walkSpanAbs, 0.03, 0.14),
-							CFrame.new(swCenterX, hSideTop + 0.02, zPos)
+							Vector3.new(walkSpanAbs, JOINT_THICKNESS, 0.14),
+							CFrame.new(swCenterX, hSideTop + JOINT_Y_OFFSET, zPos)
 						)
 						jp.CanCollide = false
 						jp.Parent = targetContainer
@@ -419,7 +475,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					local minDist = walkInnerAbs + bundleHalf
 					local maxDist = math.max(minDist, halfWidth - bundleHalf)
 					baseDist = math.clamp(baseDist, minDist, maxDist)
-					local yMark = hSideTop + 0.05
+					local yMark = hSideTop + MARK_Y_OFFSET
 
 					for kLine = 1, swMarkLines do
 						local lineOff = (kLine - (swMarkLines + 1) * 0.5) * pitch
@@ -538,9 +594,13 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				local edgeW = edgeCfg.width
 				local edgePitch = edgeW + math.max(edgeW * 0.75, 0.35)
 				edgeBundleHalf = ((edgeN - 1) * edgePitch + edgeW) * 0.5
-				local rawEdgeOffset = if type(attributes.EdgeMarkOffset) == "number" then attributes.EdgeMarkOffset else 2.2
-				local edgeOffset = math.clamp(rawEdgeOffset, 0, math.max(0, roadHalfWidth - edgeBundleHalf - 0.1))
-				edgeBaseLat = math.max(0.1, roadHalfWidth - edgeOffset - edgeBundleHalf)
+				if effShoulderW > 0.01 then
+					edgeBaseLat = math.max(0.1, roadHalfWidth - effShoulderW - edgeBundleHalf)
+				else
+					local rawEdgeOffset = if type(attributes.EdgeMarkOffset) == "number" then attributes.EdgeMarkOffset else 2.2
+					local edgeOffset = math.clamp(rawEdgeOffset, 0, math.max(0, roadHalfWidth - edgeBundleHalf - 0.1))
+					edgeBaseLat = math.max(0.1, roadHalfWidth - edgeOffset - edgeBundleHalf)
+				end
 				addBundle(-edgeBaseLat, edgeCfg, "Edge")
 				addBundle(edgeBaseLat, edgeCfg, "Edge")
 			end
@@ -549,25 +609,41 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				then (((centerCfg.lines - 1) * (centerCfg.width + math.max(centerCfg.width * 0.75, 0.35)) + centerCfg.width) * 0.5)
 				else 0
 
-			-- 2. Center & Side Markers (identik dengan StraightRoadGenerator)
-			local isOneWay = laneCount % 2 == 1
-			if not isOneWay or laneCount == 1 then
-				addBundle(0, centerCfg, "Center")
-			end
-			if laneCount >= 3 then
-				if not isOneWay then
-					local halfL = laneCount / 2
-					for i = 1, halfL - 1 do
-						addBundle(-i * laneWidth, sideCfg, "Side")
-						addBundle(i * laneWidth, sideCfg, "Side")
-					end
-				else
-					local perSide = (laneCount - 1) / 2
-					local halfLW = laneWidth * 0.5
-					for i = 1, perSide do
-						local lat = halfLW + (i - 1) * laneWidth
+			-- 2. Center & Side Markers (identik dengan StraightRoadGenerator + dukungan Center Median)
+			if effMedianW > 0.01 then
+				local innerLat = math.max(0.2, medHalf - centerBundleHalf)
+				addBundle(-innerLat, centerCfg, "Center")
+				addBundle(innerLat, centerCfg, "Center")
+				if laneCount >= 3 then
+					local lanesEach = math.floor(laneCount / 2)
+					local eachSpan = (laneCount * laneWidth) * 0.5
+					local stepLW = eachSpan / math.max(lanesEach, 1)
+					for i = 1, lanesEach - 1 do
+						local lat = medHalf + i * stepLW
 						addBundle(-lat, sideCfg, "Side")
 						addBundle(lat, sideCfg, "Side")
+					end
+				end
+			else
+				local isOneWay = laneCount % 2 == 1
+				if not isOneWay or laneCount == 1 then
+					addBundle(0, centerCfg, "Center")
+				end
+				if laneCount >= 3 then
+					if not isOneWay then
+						local halfL = laneCount / 2
+						for i = 1, halfL - 1 do
+							addBundle(-i * laneWidth, sideCfg, "Side")
+							addBundle(i * laneWidth, sideCfg, "Side")
+						end
+					else
+						local perSide = (laneCount - 1) / 2
+						local halfLW = laneWidth * 0.5
+						for i = 1, perSide do
+							local lat = halfLW + (i - 1) * laneWidth
+							addBundle(-lat, sideCfg, "Side")
+							addBundle(lat, sideCfg, "Side")
+						end
 					end
 				end
 			end
@@ -676,7 +752,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				return segs
 			end
 
-			local yRoadMark = hRoadTop + 0.05
+			local yRoadMark = hRoadTop + MARK_Y_OFFSET
 			local function emitRoadMark(lat: number, zMid: number, segLen: number, cfg, texOffsetU: number)
 				if segLen < 0.05 then
 					return
@@ -764,30 +840,202 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					local segL = z.sB - z.sA
 					local zMid = -halfZ + (z.sA + z.sB) * 0.5
 					for k = 0, count - 1 do
-						emitRoadMark(startLat + k * periodCW, zMid, segL, cwCfg, 0)
+						local lat = startLat + k * periodCW
+						if effMedianW > 0.01 and math.abs(lat) < medHalf + 0.5 then
+							continue
+						end
+						emitRoadMark(lat, zMid, segL, cwCfg, 0)
 					end
 					for _, stBar in z.stops do
-						local latA, latB
+						local minInner = if effMedianW > 0.01 then (medHalf + 0.65) else (centerBundleHalf + 0.65)
+						local function emitStopBarSpan(latA: number, latB: number)
+							local barLen = math.abs(latB - latA)
+							if barLen >= 0.05 then
+								local stopPart = createPart(
+									"RoadMarking",
+									cwColor,
+									cwMaterial,
+									Vector3.new(barLen, MARK_THICKNESS, cwStopW),
+									CFrame.new((latA + latB) * 0.5, yRoadMark, -halfZ + stBar.s)
+								)
+								stopPart.CanCollide = false
+								stopPart.Parent = targetContainer
+							end
+						end
 						if stBar.latSign == 0 then
-							latA = -cwSpan
-							latB = cwSpan
+							if effMedianW > 0.01 then
+								local innerC = math.min(minInner, cwSpan * 0.55)
+								emitStopBarSpan(-cwSpan, -innerC)
+								emitStopBarSpan(innerC, cwSpan)
+							else
+								emitStopBarSpan(-cwSpan, cwSpan)
+							end
 						else
-							local innerClear = math.min(centerBundleHalf + 0.65, cwSpan * 0.4)
-							latA = stBar.latSign * innerClear
-							latB = stBar.latSign * cwSpan
+							local innerClear = math.min(minInner, cwSpan * 0.55)
+							emitStopBarSpan(stBar.latSign * innerClear, stBar.latSign * cwSpan)
 						end
-						local barLen = math.abs(latB - latA)
-						if barLen >= 0.05 then
-							local stopPart = createPart(
-								"RoadMarking",
-								cwColor,
-								cwMaterial,
-								Vector3.new(barLen, MARK_THICKNESS, cwStopW),
-								CFrame.new((latA + latB) * 0.5, yRoadMark, -halfZ + stBar.s)
-							)
-							stopPart.CanCollide = false
-							stopPart.Parent = targetContainer
-						end
+					end
+				end
+			end
+		end
+
+		-- Helper distribusi simetris & lampu arsitektural (identik dengan StraightRoad/CurveRoad, det = +1!)
+		local function computeSymmetricPropZs(totalLen: number, spacing: number, maxCount: number): { number }
+			local zs: { number } = {}
+			if totalLen < math.max(spacing * 0.45, 6) then
+				return zs
+			end
+			local count = math.clamp(math.round(totalLen / spacing), 1, maxCount)
+			local step = totalLen / count
+			for k = 1, count do
+				table.insert(zs, -halfZ + (k - 0.5) * step)
+			end
+			return zs
+		end
+
+		local function emitArchitecturalLamp(
+			anchorPos: Vector3,
+			armDirX: Vector3,
+			poleH: number,
+			armReach: number,
+			isDouble: boolean,
+			pedestalW: number,
+			pedestalH: number
+		)
+			local flatX = Vector3.new(armDirX.X, 0, armDirX.Z)
+			flatX = if flatX.Magnitude > 1e-3 then flatX.Unit else Vector3.xAxis
+			local baseCF = CFrame.fromMatrix(anchorPos, flatX, Vector3.yAxis)
+			local poleCol = Color3.fromRGB(64, 70, 80)
+			local poleTopCol = Color3.fromRGB(76, 82, 92)
+			local darkMetal = Color3.fromRGB(46, 50, 58)
+
+			local function makeCyl(name: string, col: Color3, mat: Enum.Material, len: number, dia: number, cf: CFrame, collide: boolean)
+				local p = createPart(name, col, mat, Vector3.new(len, dia, dia), cf)
+				p.Shape = Enum.PartType.Cylinder
+				p.CanCollide = collide
+				p.Parent = targetContainer
+			end
+
+			if pedestalH > 0.05 then
+				local sink = math.min(0.18, pedestalH * 0.4)
+				createPart("LampBase", Color3.fromRGB(122, 126, 134), Enum.Material.Concrete, Vector3.new(pedestalW, pedestalH + sink, pedestalW), baseCF * CFrame.new(0, (pedestalH - sink) * 0.5, 0)).Parent = targetContainer
+			end
+			local flangeW = math.max(0.68, pedestalW * 0.86)
+			createPart("LampFlange", darkMetal, Enum.Material.Metal, Vector3.new(flangeW, 0.14, flangeW), baseCF * CFrame.new(0, pedestalH + 0.07, 0)).Parent = targetContainer
+
+			local shaftBaseY = pedestalH + 0.14
+			local shaftH = math.max(4, poleH - shaftBaseY)
+			local lowH = shaftH * 0.46
+			local highH = shaftH - lowH + 0.2
+			local rotVert = CFrame.Angles(0, 0, math.pi * 0.5)
+			makeCyl("LampPoleLower", poleCol, Enum.Material.Metal, lowH, 0.58, baseCF * CFrame.new(0, shaftBaseY + lowH * 0.5, 0) * rotVert, true)
+			makeCyl("LampPoleUpper", poleTopCol, Enum.Material.Metal, highH, 0.40, baseCF * CFrame.new(0, shaftBaseY + lowH + highH * 0.5 - 0.1, 0) * rotVert, true)
+			makeCyl("LampCap", darkMetal, Enum.Material.Metal, 0.24, 0.48, baseCF * CFrame.new(0, poleH + 0.08, 0) * rotVert, false)
+
+			local armBaseY = poleH - 0.55
+			local tilt = math.rad(10)
+			local cosT, sinT = math.cos(tilt), math.sin(tilt)
+			local sides = if isDouble then { -1, 1 } else { 1 }
+			makeCyl("LampCollar", darkMetal, Enum.Material.Metal, 0.48, 0.54, baseCF * CFrame.new(0, armBaseY, 0) * rotVert, false)
+			for _, sgn in sides do
+				local midX = sgn * (armReach * 0.5 * cosT)
+				local midY = armBaseY + (armReach * 0.5 * sinT)
+				makeCyl("LampArm", poleTopCol, Enum.Material.Metal, armReach, 0.26, baseCF * CFrame.new(midX, midY, 0) * CFrame.Angles(0, 0, sgn * tilt), false)
+				local tipX = sgn * (armReach * cosT)
+				local tipY = armBaseY + (armReach * sinT)
+				local head = createPart("LampHead", darkMetal, Enum.Material.Metal, Vector3.new(2.2, 0.26, 1.12), baseCF * CFrame.new(tipX, tipY + 0.04, 0))
+				head.CanCollide = false
+				head.Parent = targetContainer
+				local glow = createPart("LampGlow", Color3.fromRGB(255, 232, 186), Enum.Material.Neon, Vector3.new(1.75, 0.14, 0.84), baseCF * CFrame.new(tipX, tipY - 0.12, 0))
+				glow.CanCollide = false
+				local pl = Instance.new("PointLight")
+				pl.Color = Color3.fromRGB(255, 226, 174)
+				pl.Brightness = 1.6
+				pl.Range = 44
+				pl.Parent = glow
+				glow.Parent = targetContainer
+			end
+		end
+
+		-- 2b. CENTER MEDIAN HIGHWAY (Jersey / Guardrail / Island) + MEDIAN PROPS di atas dek jembatan
+		if effMedianW > 0.01 then
+			local jerseyBaseW = math.clamp(effMedianW * 0.42, 1.6, 2.5)
+			local jerseyH = 3.45
+			local islandHalf = math.max(0.75, medHalf - math.min(0.9, medHalf * 0.25))
+			local islandCurbW = math.min(0.75, islandHalf * 0.38)
+			local islandH = 0.80
+			local medPropBaseY = if medianStyle == "Jersey"
+				then jerseyH
+				elseif medianStyle == "Island" then islandH
+				else 0
+
+			if medianStyle == "Jersey" then
+				local tiers = {
+					{ w = jerseyBaseW, h = jerseyH * 0.20, yMid = jerseyH * 0.10, c = medianColor:Lerp(Color3.fromRGB(96, 100, 108), 0.20) },
+					{ w = jerseyBaseW * 0.68, h = jerseyH * 0.26, yMid = jerseyH * 0.33, c = medianColor },
+					{ w = jerseyBaseW * 0.42, h = jerseyH * 0.48, yMid = jerseyH * 0.70, c = medianColor:Lerp(Color3.new(1, 1, 1), 0.05) },
+					{ w = jerseyBaseW * 0.46, h = jerseyH * 0.06, yMid = jerseyH * 0.97, c = medianColor:Lerp(Color3.new(1, 1, 1), 0.12) },
+				}
+				for _, tDef in tiers do
+					local p = createPart("JerseyBarrier", tDef.c, medianMaterial, Vector3.new(tDef.w, tDef.h, length), CFrame.new(0, hRoadTop + tDef.yMid, 0))
+					p.Parent = targetContainer
+				end
+				local zDelin = -halfZ + 14
+				local dCnt = 0
+				while zDelin <= halfZ - 6 and dCnt < 120 do
+					local ref = createPart("MedianCatEye", Color3.fromRGB(255, 180, 38), Enum.Material.Neon, Vector3.new(0.55, 0.16, 0.65), CFrame.new(0, hRoadTop + jerseyH + 0.06, zDelin))
+					ref.CanCollide = false
+					ref.Parent = targetContainer
+					zDelin += 28
+					dCnt += 1
+				end
+			elseif medianStyle == "Guardrail" then
+				local railOff = math.min(0.60, medHalf * 0.45)
+				for _, sgn in { -1, 1 } do
+					local rTop = createPart("MedianGuardrail", Color3.fromRGB(174, 180, 188), Enum.Material.DiamondPlate, Vector3.new(0.28, 0.92, length), CFrame.new(sgn * railOff, hRoadTop + 2.1, 0))
+					rTop.Parent = targetContainer
+					local rLow = createPart("MedianRubRail", Color3.fromRGB(122, 128, 136), Enum.Material.Metal, Vector3.new(0.20, 0.34, length), CFrame.new(sgn * railOff, hRoadTop + 1.05, 0))
+					rLow.Parent = targetContainer
+				end
+				local zP = -halfZ + 2
+				local pCnt = 0
+				while zP <= halfZ - 1 and pCnt < 250 do
+					local post = createPart("MedianPost", Color3.fromRGB(98, 104, 112), Enum.Material.Metal, Vector3.new(0.42, 2.7, 0.42), CFrame.new(0, hRoadTop + 1.35, zP))
+					post.Parent = targetContainer
+					zP += 12
+					pCnt += 1
+				end
+			elseif medianStyle == "Island" then
+				local curbCol = Color3.fromRGB(194, 198, 204)
+				for _, sgn in { -1, 1 } do
+					local cLat = sgn * (islandHalf - islandCurbW * 0.5)
+					local cP = createPart("MedianCurb", curbCol, Enum.Material.Concrete, Vector3.new(islandCurbW, islandH, length), CFrame.new(cLat, hRoadTop + islandH * 0.5, 0))
+					cP.Parent = targetContainer
+				end
+				local innerSpan = math.max(0.1, (islandHalf - islandCurbW) * 2)
+				local fP = createPart("MedianFill", medianColor, medianMaterial, Vector3.new(innerSpan, islandH - 0.06, length), CFrame.new(0, hRoadTop + (islandH - 0.06) * 0.5, 0))
+				fP.Parent = targetContainer
+			end
+
+			if medianProps ~= "Off" then
+				local medZs = computeSymmetricPropZs(length, medianPropSpacing, 120)
+				local armReach = math.clamp(medHalf + 4.8, 5.2, 11.5)
+				local medPedW = if medianStyle == "Jersey" then math.min(0.92, jerseyBaseW * 0.44) else 1.15
+				local medPedH = if medianStyle == "Jersey" then 0.38 else 0.72
+				local baseY = hRoadTop + medPropBaseY
+				for _, zM in medZs do
+					if medianProps == "DoubleLamp" then
+						emitArchitecturalLamp(Vector3.new(0, baseY, zM), Vector3.xAxis, 20, armReach, true, medPedW, medPedH)
+					elseif medianProps == "Reflector" then
+						local postH = if medianStyle == "Jersey" then 1.35 else 2.8
+						local body = createPart("MedianReflectorPost", Color3.fromRGB(52, 56, 64), Enum.Material.Metal, Vector3.new(postH, 0.30, 0.30), CFrame.new(0, baseY + postH * 0.5, zM) * CFrame.Angles(0, 0, math.pi * 0.5))
+						body.Shape = Enum.PartType.Cylinder
+						body.CanCollide = false
+						body.Parent = targetContainer
+						local band = createPart("MedianReflectorBand", Color3.fromRGB(255, 182, 42), Enum.Material.Neon, Vector3.new(0.42, 0.36, 0.36), CFrame.new(0, baseY + postH - 0.38, zM) * CFrame.Angles(0, 0, math.pi * 0.5))
+						band.Shape = Enum.PartType.Cylinder
+						band.CanCollide = false
+						band.Parent = targetContainer
 					end
 				end
 			end
@@ -953,28 +1201,39 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			end
 		end
 
-		-- Roadside Props (StreetLamp / Bollard)
+		-- Roadside Props (StreetLamp / Bollard): matematika & tampilan identik dengan StraightRoad / CurveRoad
 		if autoProps ~= "None" then
 			local propInset = if bridgeRailing ~= "None" then 1.85 else 1.2
-			local count = math.min(120, math.floor(length / propSpacing))
-			for _, sgn in { -1, 1 } do
+			local sideZs = computeSymmetricPropZs(length, propSpacing, 120)
+			local function emitBridgeSideProp(sgn: number, pz: number)
 				local baseY = sideTopY(sgn)
-				local px = sgn * math.max(halfWidth - propInset, roadHalfWidth + 0.5)
-				for k = 1, count do
-					local pz = -halfZ + (k - 0.5) * (length / math.max(count, 1))
-					if autoProps == "StreetLamp" then
-						local pole = createPart("StreetLampPole", Color3.fromRGB(72, 78, 88), Enum.Material.Metal, Vector3.new(0.55, 16, 0.55), CFrame.new(px, baseY + 8, pz))
-						pole.Parent = targetContainer
-						local arm = createPart("StreetLampArm", Color3.fromRGB(72, 78, 88), Enum.Material.Metal, Vector3.new(4.2, 0.35, 0.35), CFrame.new(px - sgn * 1.9, baseY + 15.8, pz))
-						arm.Parent = targetContainer
-						local bulb = createPart("StreetLampHead", Color3.fromRGB(255, 240, 200), Enum.Material.Neon, Vector3.new(1.5, 0.25, 0.8), CFrame.new(px - sgn * 3.6, baseY + 15.55, pz))
-						bulb.Parent = targetContainer
-					elseif autoProps == "Bollard" then
-						local body = createPart("Bollard", Color3.fromRGB(64, 70, 80), Enum.Material.Metal, Vector3.new(0.65, 3.0, 0.65), CFrame.new(px, baseY + 1.5, pz))
-						body.Parent = targetContainer
-						local ring = createPart("BollardReflector", Color3.fromRGB(255, 196, 48), Enum.Material.Neon, Vector3.new(0.7, 0.35, 0.7), CFrame.new(px, baseY + 2.45, pz))
-						ring.Parent = targetContainer
-					end
+				local hasSide = (if sgn < 0 then hasLeftSide else hasRightSide) and sidewalkWidth > 0.05
+				local pxAbs = if hasSide
+					then math.clamp(halfWidth - propInset, roadHalfWidth + 0.65, math.max(roadHalfWidth + 0.65, halfWidth - 0.65))
+					else math.max(0.2, halfWidth - propInset)
+				local px = sgn * pxAbs
+				if autoProps == "StreetLamp" then
+					emitArchitecturalLamp(Vector3.new(px, baseY, pz), Vector3.new(-sgn, 0, 0), 16, 4.6, false, 1.05, 0.65)
+				elseif autoProps == "Bollard" then
+					local body = createPart("BollardBody", Color3.fromRGB(58, 62, 70), Enum.Material.Metal, Vector3.new(3.1, 0.62, 0.62), CFrame.new(px, baseY + 1.55, pz) * CFrame.Angles(0, 0, math.pi * 0.5))
+					body.Shape = Enum.PartType.Cylinder
+					body.Parent = targetContainer
+					local strip = createPart("BollardStrip", Color3.fromRGB(245, 190, 72), Enum.Material.Neon, Vector3.new(0.36, 0.66, 0.66), CFrame.new(px, baseY + 2.65, pz) * CFrame.Angles(0, 0, math.pi * 0.5))
+					strip.Shape = Enum.PartType.Cylinder
+					strip.CanCollide = false
+					strip.Parent = targetContainer
+				end
+			end
+			for idx, pz in sideZs do
+				if propSide == "Left" then
+					emitBridgeSideProp(-1, pz)
+				elseif propSide == "Right" then
+					emitBridgeSideProp(1, pz)
+				elseif propSide == "Zigzag" then
+					emitBridgeSideProp(if idx % 2 == 1 then 1 else -1, pz)
+				else
+					emitBridgeSideProp(-1, pz)
+					emitBridgeSideProp(1, pz)
 				end
 			end
 		end

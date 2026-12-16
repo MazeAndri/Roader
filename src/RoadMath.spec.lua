@@ -705,4 +705,25 @@ return function(t: TestTypes.TestContext)
 		t.expect(swapped.SidewalkWidthBlue).toBe(0)
 		t.expect(swapped.SidewalkWidthRed).toBe(-1)
 	end)
+
+	t.test("highway median and shoulder widths propagate to getSegmentInfo and getEndpointLayout", function()
+		local seg = makeSegment("Straight", Vector3.new(90, 0, 200), CFrame.identity);
+		(seg.Model :: any).attrs.LaneCount = 4;
+		(seg.Model :: any).attrs.LaneWidth = 14;
+		(seg.Model :: any).attrs.SidewalkWidth = 0;
+		(seg.Model :: any).attrs.MedianStyle = "Jersey";
+		(seg.Model :: any).attrs.MedianWidth = 6;
+		(seg.Model :: any).attrs.ShoulderWidth = 8
+
+		local info = RoadMath.getSegmentInfo(seg.Model)
+		assert(info)
+		-- 4*14 + 6 + 2*8 = 78
+		t.expect(info.Width).toBe(78)
+		local blue = RoadMath.getEndpoint(info, "Blue")
+		local layout = RoadMath.getEndpointLayout(blue)
+		t.expect(layout.MedianWidth).toBe(6)
+		t.expect(layout.ShoulderWidth).toBe(8)
+		t.expect(layout.RoadWidth).toBe(78)
+		t.expect(layout.TotalWidth).toBe(78)
+	end)
 end

@@ -30,8 +30,19 @@ local defaultAttributes = {
 	SidewalkHeight = 0.6,
 	SidewalkSide = "Both",
 	Guardrail = "None",
+	GuardrailStyle = "Metal",
 	AutoProps = "None",
+	PropSide = "Both",
 	PropSpacing = 40,
+	-- Konfigurasi Highway: Center Median (Jersey / Guardrail / Island), Lampu Median, & Bahu Jalan
+	MedianStyle = "Off",
+	MedianWidth = 6,
+	MedianColor = Color3.fromRGB(168, 172, 178),
+	MedianMaterial = Enum.Material.Concrete,
+	MedianProps = "Off",
+	MedianPropSpacing = 72,
+	ShoulderWidth = 0,
+	ShoulderColor = Color3.fromRGB(72, 76, 82),
 	MaxAngle = 10,
 	AdjustBlueGrade = 0,
 	AdjustBlueDir = 0,
@@ -130,7 +141,11 @@ local DOTTED_MARK_TILE_LENGTH = 80
 local ROAD_THICKNESS = 0.2
 local CURB_HEIGHT = 1
 local MARK_WIDTH = 0.8
-local MARK_THICKNESS = 0.04
+local MARK_THICKNESS = 0.05
+-- Pusat marka tepat di setengah tebal (+0.025) agar sisi bawah persis 0.000 di atas aspal (0 melayang, 0 overlap)
+local MARK_Y_OFFSET = MARK_THICKNESS * 0.5
+local JOINT_THICKNESS = 0.02
+local JOINT_Y_OFFSET = JOINT_THICKNESS * 0.5
 local CENTER_OFFSET = 1
 local EDGE_INSET = 2.6
 
@@ -192,8 +207,18 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local swStart = if type(rawSwBlue) == "number" and rawSwBlue >= 0 then rawSwBlue else sidewalkWidth
 		local swEnd = if type(rawSwRed) == "number" and rawSwRed >= 0 then rawSwRed else sidewalkWidth
 
-		local roadHalfStart = (lanesStart * laneWStart) * 0.5
-		local roadHalfEnd = (lanesEnd * laneWEnd) * 0.5
+		-- Konfigurasi Highway (Center Median & Hard Shoulder): wajib sinkron dengan RoadMath.getHighwayExtraWidth
+		local medianStyle = if type(attributes.MedianStyle) == "string" then attributes.MedianStyle else "Off"
+		local rawMedianW = math.clamp(if type(attributes.MedianWidth) == "number" then attributes.MedianWidth else 6, 2, 24)
+		local effMedianW = if medianStyle ~= "Off" and math.min(lanesStart, lanesEnd) >= 2 then rawMedianW else 0
+		local medHalf = effMedianW * 0.5
+		local medianProps = if type(attributes.MedianProps) == "string" then attributes.MedianProps else "Off"
+		local medianPropSpacing = math.clamp(if type(attributes.MedianPropSpacing) == "number" then attributes.MedianPropSpacing else 72, 20, 200)
+		local effShoulderW = math.clamp(if type(attributes.ShoulderWidth) == "number" then attributes.ShoulderWidth else 0, 0, 24)
+		local guardrailStyle = if type(attributes.GuardrailStyle) == "string" then attributes.GuardrailStyle else "Metal"
+
+		local roadHalfStart = (lanesStart * laneWStart + effMedianW) * 0.5 + effShoulderW
+		local roadHalfEnd = (lanesEnd * laneWEnd + effMedianW) * 0.5 + effShoulderW
 		local halfWidthStart = roadHalfStart + swStart
 		local halfWidthEnd = roadHalfEnd + swEnd
 		local widthStart = halfWidthStart * 2
@@ -214,7 +239,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local sidewalkSide = if type(attributes.SidewalkSide) == "string" then attributes.SidewalkSide else "Both"
 		local guardrail = if type(attributes.Guardrail) == "string" then attributes.Guardrail else "None"
 		local autoProps = if type(attributes.AutoProps) == "string" then attributes.AutoProps else "None"
-		local propSpacing = math.clamp(if type(attributes.PropSpacing) == "number" then attributes.PropSpacing else 40, 12, 160)
+		local propSide = if type(attributes.PropSide) == "string" then attributes.PropSide else "Both"
+		local propSpacing = math.clamp(if type(attributes.PropSpacing) == "number" then attributes.PropSpacing else 40, 12, 200)
 
 		-- Lebar acuan kotak batas = lebar terbesar dari kedua ujung agar sinkron dengan RoadMath
 		local width = math.max(widthStart, widthEnd)
@@ -298,6 +324,16 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 
 		local roadColor = attributes.RoadColor
 		local sidewalkColor = attributes.SidewalkColor
+		local shoulderColor = if typeof(attributes.ShoulderColor) == "Color3"
+			then attributes.ShoulderColor
+			else roadColor:Lerp(Color3.fromRGB(115, 120, 128), 0.22)
+		local medianColor = if typeof(attributes.MedianColor) == "Color3"
+			then attributes.MedianColor
+			else (if medianStyle == "Island" then Color3.fromRGB(76, 110, 56) else Color3.fromRGB(168, 172, 178))
+		local medianMaterial = resolveMaterial(
+			attributes.MedianMaterial,
+			if medianStyle == "Island" then Enum.Material.Grass else Enum.Material.Concrete
+		)
 		local centerlineColor = attributes.CenterlineColor
 		local laneMarkingColor = attributes.LaneMarkingColor
 		local textureLaneMarkings = attributes.TextureLaneMarkings
@@ -887,6 +923,10 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local edgeBundleHalf = ((edgeN - 1) * edgePitch + edgeW) * 0.5
 		local rawEdgeOffset = if type(attributes.EdgeMarkOffset) == "number" then attributes.EdgeMarkOffset else 2.2
 		local function edgeBaseLatForHalf(rHalf: number): number
+			if effShoulderW > 0.01 then
+				-- Saat bahu jalan (Hard Shoulder) aktif, garis Edge duduk tepat di batas lajur & bahu jalan
+				return math.max(0.1, rHalf - effShoulderW - edgeBundleHalf)
+			end
 			local eo = math.clamp(rawEdgeOffset, 0, math.max(0, rHalf - edgeBundleHalf - 0.1))
 			return math.max(0.1, rHalf - eo - edgeBundleHalf)
 		end
@@ -895,7 +935,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			then (((centerCfg.lines - 1) * (centerCfg.width + math.max(centerCfg.width * 0.75, 0.35)) + centerCfg.width) * 0.5)
 			else 0
 
-		-- 1. Edge Marker (kiri & kanan dekat trotoar — selalu menerus mengikuti lebar aspal per-slice)
+		-- 1. Edge Marker (kiri & kanan dekat trotoar/bahu — selalu menerus mengikuti lebar aspal per-slice)
 		addDynamicBundle(function(idx: number)
 			return -edgeBaseLatForHalf(sliceRoadHalfs[idx])
 		end, edgeCfg, 0, 1, true, "Edge")
@@ -903,20 +943,29 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			return edgeBaseLatForHalf(sliceRoadHalfs[idx])
 		end, edgeCfg, 0, 1, true, "Edge")
 
-		-- 2. Center Marker: aktif di ujung dengan jalur genap (2, 4, 6...) atau 1 jalur;
-		-- saat transisi antara ujung yang punya center line dan ujung jalur ganjil (>=3),
-		-- garis tengah berhenti rapi di tengah zona transisi agar tidak membelah lajur tengah.
-		local startHasCenter = (lanesStart % 2 == 0) or (lanesStart == 1)
-		local endHasCenter = (lanesEnd % 2 == 0) or (lanesEnd == 1)
+		-- 2. Center Marker: bila Center Median aktif, garis tengah otomatis terbelah menjadi
+		-- sepasang garis tepi dalam di kiri & kanan median.
 		local function zeroLat(_idx: number): number
 			return 0
 		end
-		if startHasCenter and endHasCenter then
-			addDynamicBundle(zeroLat, centerCfg, 0, 1, true, "Center")
-		elseif startHasCenter then
-			addDynamicBundle(zeroLat, centerCfg, 0, 0.5, true, "Center")
-		elseif endHasCenter then
-			addDynamicBundle(zeroLat, centerCfg, 0.5, 1, true, "Center")
+		if effMedianW > 0.01 then
+			local innerLat = math.max(0.2, medHalf - centerBundleHalf)
+			addDynamicBundle(function(_idx: number)
+				return -innerLat
+			end, centerCfg, 0, 1, true, "Center")
+			addDynamicBundle(function(_idx: number)
+				return innerLat
+			end, centerCfg, 0, 1, true, "Center")
+		else
+			local startHasCenter = (lanesStart % 2 == 0) or (lanesStart == 1)
+			local endHasCenter = (lanesEnd % 2 == 0) or (lanesEnd == 1)
+			if startHasCenter and endHasCenter then
+				addDynamicBundle(zeroLat, centerCfg, 0, 1, true, "Center")
+			elseif startHasCenter then
+				addDynamicBundle(zeroLat, centerCfg, 0, 0.5, true, "Center")
+			elseif endHasCenter then
+				addDynamicBundle(zeroLat, centerCfg, 0.5, 1, true, "Center")
+			end
 		end
 
 		-- 3. Side Marker (pembagi antar lajur untuk Traffic Lanes >= 3 di salah satu atau kedua ujung)
@@ -925,7 +974,14 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			if nLanes < 3 then
 				return list
 			end
-			if nLanes % 2 == 0 then
+			if effMedianW > 0.01 then
+				local lanesEach = math.floor(nLanes / 2)
+				local eachSpan = (nLanes * lW) * 0.5
+				local stepLW = eachSpan / math.max(lanesEach, 1)
+				for i = 1, lanesEach - 1 do
+					table.insert(list, medHalf + i * stepLW)
+				end
+			elseif nLanes % 2 == 0 then
 				local half = nLanes / 2
 				for i = 1, half - 1 do
 					table.insert(list, i * lW)
@@ -942,6 +998,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		local startSides = sideOffsetsFor(lanesStart, laneWStart)
 		local endSides = sideOffsetsFor(lanesEnd, laneWEnd)
 		local commonSides = math.min(#startSides, #endSides)
+		local minSafeSideLat = if effMedianW > 0.01 then (medHalf + 1.0) else 1.1
 		for k = 1, commonSides do
 			local lat0 = startSides[k]
 			local lat1 = endSides[k]
@@ -949,19 +1006,21 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				addDynamicBundle(function(idx: number)
 					local t = widthTaperT(sliceUs[idx])
 					local raw = lat0 + (lat1 - lat0) * t
-					local maxSafe = math.max(0.2, edgeBaseLatForHalf(sliceRoadHalfs[idx]) - 1.0)
-					return sgn * math.min(raw, maxSafe)
+					local maxSafe = math.max(minSafeSideLat, edgeBaseLatForHalf(sliceRoadHalfs[idx]) - 1.0)
+					return sgn * math.clamp(raw, minSafeSideLat, maxSafe)
 				end, sideCfg, 0, 1, true)
 			end
 		end
+		local usableStart = math.max(roadHalfStart - effShoulderW - medHalf, 0.1)
+		local usableEnd = math.max(roadHalfEnd - effShoulderW - medHalf, 0.1)
 		for k = commonSides + 1, #startSides do
 			local lat0 = startSides[k]
-			local ratio0 = lat0 / math.max(roadHalfStart, 0.1)
+			local ratio0 = (lat0 - medHalf) / usableStart
 			local uStop = 0.55
 			for idx = 1, totalNumSegments + 1 do
 				local rH = sliceRoadHalfs[idx]
-				local curLat = ratio0 * rH
-				if curLat > edgeBaseLatForHalf(rH) - 1.1 or curLat < 1.1 then
+				local curLat = medHalf + ratio0 * math.max(rH - effShoulderW - medHalf, 0)
+				if curLat > edgeBaseLatForHalf(rH) - 1.1 or curLat < minSafeSideLat then
 					uStop = math.min(uStop, sliceUs[math.max(1, idx - 1)])
 					break
 				end
@@ -970,20 +1029,21 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				for _, sgn in { -1, 1 } do
 					addDynamicBundle(function(idx: number)
 						local rH = sliceRoadHalfs[idx]
-						local maxSafe = math.max(0.2, edgeBaseLatForHalf(rH) - 1.0)
-						return sgn * math.min(ratio0 * rH, maxSafe)
+						local curLat = medHalf + ratio0 * math.max(rH - effShoulderW - medHalf, 0)
+						local maxSafe = math.max(minSafeSideLat, edgeBaseLatForHalf(rH) - 1.0)
+						return sgn * math.clamp(curLat, minSafeSideLat, maxSafe)
 					end, sideCfg, 0, uStop, true)
 				end
 			end
 		end
 		for k = commonSides + 1, #endSides do
 			local lat1 = endSides[k]
-			local ratio1 = lat1 / math.max(roadHalfEnd, 0.1)
+			local ratio1 = (lat1 - medHalf) / usableEnd
 			local uStart = 0.45
 			for idx = totalNumSegments + 1, 1, -1 do
 				local rH = sliceRoadHalfs[idx]
-				local curLat = ratio1 * rH
-				if curLat > edgeBaseLatForHalf(rH) - 1.1 or curLat < 1.1 then
+				local curLat = medHalf + ratio1 * math.max(rH - effShoulderW - medHalf, 0)
+				if curLat > edgeBaseLatForHalf(rH) - 1.1 or curLat < minSafeSideLat then
 					uStart = math.max(uStart, sliceUs[math.min(totalNumSegments + 1, idx + 1)])
 					break
 				end
@@ -992,8 +1052,9 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 				for _, sgn in { -1, 1 } do
 					addDynamicBundle(function(idx: number)
 						local rH = sliceRoadHalfs[idx]
-						local maxSafe = math.max(0.2, edgeBaseLatForHalf(rH) - 1.0)
-						return sgn * math.min(ratio1 * rH, maxSafe)
+						local curLat = medHalf + ratio1 * math.max(rH - effShoulderW - medHalf, 0)
+						local maxSafe = math.max(minSafeSideLat, edgeBaseLatForHalf(rH) - 1.0)
+						return sgn * math.clamp(curLat, minSafeSideLat, maxSafe)
 					end, sideCfg, uStart, 1, true)
 				end
 			end
@@ -1045,23 +1106,62 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			local rHalfA = sliceRoadHalfs[segIndex]
 			local rHalfB = sliceRoadHalfs[segIndex + 1]
 
-			for boundIndex = 1, #asphaltFracs - 1 do
-				local f0 = asphaltFracs[boundIndex]
-				local f1 = asphaltFracs[boundIndex + 1]
-				local leftA, rightA = f0 * rHalfA, f1 * rHalfA
-				local leftB, rightB = f0 * rHalfB, f1 * rHalfB
-				if math.max(rightA - leftA, rightB - leftB) > 0.01 then
-					taperQuad(
-						thisSlice * Vector3.new(leftA, hRoadTop, 0),
-						thisSlice * Vector3.new(rightA, hRoadTop, 0),
-						nextSlice * Vector3.new(rightB, hRoadTop, 0),
-						nextSlice * Vector3.new(leftB, hRoadTop, 0),
-						thickA,
-						thickB,
-						roadColor,
-						roadMaterial,
-						roadMaterialVariant
-					)
+			if effShoulderW > 0.01 then
+				-- Pisahkan badan jalan utama & 2 bahu jalan luar tanpa tumpang tindih (0% Z-fighting)
+				local mainHalfA = math.max(0.1, rHalfA - effShoulderW)
+				local mainHalfB = math.max(0.1, rHalfB - effShoulderW)
+				for boundIndex = 1, #asphaltFracs - 1 do
+					local f0 = asphaltFracs[boundIndex]
+					local f1 = asphaltFracs[boundIndex + 1]
+					local leftA, rightA = f0 * mainHalfA, f1 * mainHalfA
+					local leftB, rightB = f0 * mainHalfB, f1 * mainHalfB
+					if math.max(rightA - leftA, rightB - leftB) > 0.01 then
+						taperQuad(
+							thisSlice * Vector3.new(leftA, hRoadTop, 0),
+							thisSlice * Vector3.new(rightA, hRoadTop, 0),
+							nextSlice * Vector3.new(rightB, hRoadTop, 0),
+							nextSlice * Vector3.new(leftB, hRoadTop, 0),
+							thickA,
+							thickB,
+							roadColor,
+							roadMaterial,
+							roadMaterialVariant
+						)
+					end
+				end
+				taperQuad(
+					thisSlice * Vector3.new(-rHalfA, hRoadTop, 0),
+					thisSlice * Vector3.new(-mainHalfA, hRoadTop, 0),
+					nextSlice * Vector3.new(-mainHalfB, hRoadTop, 0),
+					nextSlice * Vector3.new(-rHalfB, hRoadTop, 0),
+					thickA, thickB, shoulderColor, roadMaterial, roadMaterialVariant
+				)
+				taperQuad(
+					thisSlice * Vector3.new(mainHalfA, hRoadTop, 0),
+					thisSlice * Vector3.new(rHalfA, hRoadTop, 0),
+					nextSlice * Vector3.new(rHalfB, hRoadTop, 0),
+					nextSlice * Vector3.new(mainHalfB, hRoadTop, 0),
+					thickA, thickB, shoulderColor, roadMaterial, roadMaterialVariant
+				)
+			else
+				for boundIndex = 1, #asphaltFracs - 1 do
+					local f0 = asphaltFracs[boundIndex]
+					local f1 = asphaltFracs[boundIndex + 1]
+					local leftA, rightA = f0 * rHalfA, f1 * rHalfA
+					local leftB, rightB = f0 * rHalfB, f1 * rHalfB
+					if math.max(rightA - leftA, rightB - leftB) > 0.01 then
+						taperQuad(
+							thisSlice * Vector3.new(leftA, hRoadTop, 0),
+							thisSlice * Vector3.new(rightA, hRoadTop, 0),
+							nextSlice * Vector3.new(rightB, hRoadTop, 0),
+							nextSlice * Vector3.new(leftB, hRoadTop, 0),
+							thickA,
+							thickB,
+							roadColor,
+							roadMaterial,
+							roadMaterialVariant
+						)
+					end
 				end
 			end
 		end
@@ -1080,7 +1180,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 			return arc
 		end
 
-		local centerlineArcLength = buildArcLengthsFn(zeroLat, hRoadTop + 0.05)
+		local centerlineArcLength = buildArcLengthsFn(zeroLat, hRoadTop + MARK_Y_OFFSET)
 
 		-- Side Path / Trotoar + Kanstin (Curb) kiri & kanan: tebal padat penuh sejajar dasar `roadThickness` (-Y)!
 		local hasLeftSide = maxSidewalkWidth > 0.01 and (sidewalkSide == "Both" or sidewalkSide == "Left")
@@ -1307,7 +1407,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						local wIn, wOut = walkBoundsAt(idx)
 						return sgn * ((wIn + wOut) * 0.5)
 					end, function(idx: number)
-						return sliceSideHeights[idx] + 0.02
+						return sliceSideHeights[idx] + JOINT_Y_OFFSET
 					end)
 					local totalSideArc = walkArc[totalNumSegments + 1] or 0
 					if totalSideArc <= swJointSpacing then
@@ -1336,15 +1436,15 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							if wOut - wIn > 0.2 then
 								local hSide = sliceSideHeights[segCursor] + (sliceSideHeights[segCursor + 1] - sliceSideHeights[segCursor]) * u
 								local cf = sliceCFrames[segCursor]:Lerp(sliceCFrames[segCursor + 1], u)
-								local pIn = cf * Vector3.new(sgn * wIn, hSide + 0.02, 0)
-								local pOut = cf * Vector3.new(sgn * wOut, hSide + 0.02, 0)
+								local pIn = cf * Vector3.new(sgn * wIn, hSide + JOINT_Y_OFFSET, 0)
+								local pOut = cf * Vector3.new(sgn * wOut, hSide + JOINT_Y_OFFSET, 0)
 								local spanLen = (pOut - pIn).Magnitude
 								if spanLen > 0.1 then
 									local jp = createPart(
 										"SidewalkJoint",
 										jointColor,
 										Enum.Material.SmoothPlastic,
-										Vector3.new(spanLen, 0.03, 0.14),
+										Vector3.new(spanLen, JOINT_THICKNESS, 0.14),
 										CFrame.lookAt((pIn + pOut) * 0.5, pOut, cf.UpVector) * CFrame.Angles(0, -math.pi / 2, 0)
 									)
 									jp.CanCollide = false
@@ -1395,7 +1495,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					local mDashGap = swMarkCfg.gap
 					local mPeriod = mDashLen + mDashGap
 					local function yMarkAt(idx: number): number
-						return sliceSideHeights[idx] + 0.05
+						return sliceSideHeights[idx] + MARK_Y_OFFSET
 					end
 
 					local function emitSWMark(pStart: Vector3, pEnd: Vector3, upVec: Vector3)
@@ -1522,42 +1622,160 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		end
 
 		-- Guardrail & Auto Roadside Props (StreetLamp / Bollard) — mengikuti tepi dinamis width taper
-		local hasLeftRail = guardrail == "Both" or guardrail == "Left"
-		local hasRightRail = guardrail == "Both" or guardrail == "Right"
-		if (hasLeftRail or hasRightRail or autoProps ~= "None") and not aborted then
-			local distAcc = 0
-			local nextPost = 0
-			local nextProp = propSpacing * 0.5
-			local function addPropAt(anchorPos: Vector3, outwardDir: Vector3)
-				if aborted then
-					return
-				end
-				local flatOut = Vector3.new(outwardDir.X, 0, outwardDir.Z)
-				flatOut = if flatOut.Magnitude > 1e-3 then flatOut.Unit else Vector3.xAxis
-				local baseCF = CFrame.lookAt(anchorPos, anchorPos - flatOut, Vector3.yAxis)
-				if autoProps == "StreetLamp" then
-					local poleH = 14
-					safeParent(createPart("LampBase", Color3.fromRGB(92, 95, 100), Enum.Material.Concrete, Vector3.new(1.1, 0.8, 1.1), baseCF * CFrame.new(0, 0.4, 0)))
-					safeParent(createPart("LampPole", Color3.fromRGB(62, 66, 74), Enum.Material.Metal, Vector3.new(0.45, poleH, 0.45), baseCF * CFrame.new(0, poleH * 0.5, 0)))
-					local arm = createPart("LampArm", Color3.fromRGB(62, 66, 74), Enum.Material.Metal, Vector3.new(0.35, 0.35, 3.6), baseCF * CFrame.new(0, poleH - 0.25, -1.7))
-					arm.CanCollide = false
-					safeParent(arm)
-					local glow = createPart("LampGlow", Color3.fromRGB(255, 232, 185), Enum.Material.Neon, Vector3.new(0.85, 0.25, 1.5), baseCF * CFrame.new(0, poleH - 0.5, -3.1))
-					glow.CanCollide = false
-					local pl = Instance.new("PointLight")
-					pl.Color = Color3.fromRGB(255, 226, 175)
-					pl.Brightness = 1.6
-					pl.Range = 36
-					pl.Parent = glow
-					safeParent(glow)
-				elseif autoProps == "Bollard" then
-					safeParent(createPart("BollardBody", Color3.fromRGB(58, 62, 70), Enum.Material.Metal, Vector3.new(0.65, 3.2, 0.65), baseCF * CFrame.new(0, 1.6, 0)))
-					local strip = createPart("BollardStrip", Color3.fromRGB(245, 190, 72), Enum.Material.Neon, Vector3.new(0.7, 0.35, 0.7), baseCF * CFrame.new(0, 2.75, 0))
-					strip.CanCollide = false
-					safeParent(strip)
+		-- Helper Jersey Barrier bertingkat (profil beton tol realistis) untuk Center Median maupun Outer Barrier
+		local function emitJerseySegment(
+			fa: CFrame,
+			fb: CFrame,
+			latA: number,
+			latB: number,
+			yA: number,
+			yB: number,
+			baseW: number,
+			totalH: number,
+			col: Color3,
+			mat: Enum.Material
+		)
+			if aborted then
+				return
+			end
+			local p0Base = fa * Vector3.new(latA, yA, 0)
+			local p1Base = fb * Vector3.new(latB, yB, 0)
+			local segLen = (p1Base - p0Base).Magnitude
+			if segLen < 0.05 then
+				return
+			end
+			local upRaw = fa.UpVector + fb.UpVector
+			local upVec = if upRaw.Magnitude > 1e-4 then upRaw.Unit else fa.UpVector
+			local spanLen = segLen + 0.08
+			local tiers = {
+				{ w = baseW, h = totalH * 0.20, yMid = totalH * 0.10, c = col:Lerp(Color3.fromRGB(96, 100, 108), 0.20) },
+				{ w = baseW * 0.68, h = totalH * 0.26, yMid = totalH * 0.33, c = col },
+				{ w = baseW * 0.42, h = totalH * 0.48, yMid = totalH * 0.70, c = col:Lerp(Color3.new(1, 1, 1), 0.05) },
+				{ w = baseW * 0.46, h = totalH * 0.06, yMid = totalH * 0.97, c = col:Lerp(Color3.new(1, 1, 1), 0.12) },
+			}
+			for _, tDef in tiers do
+				local aPt = fa * Vector3.new(latA, yA + tDef.yMid, 0)
+				local bPt = fb * Vector3.new(latB, yB + tDef.yMid, 0)
+				local p = createPart(
+					"JerseyBarrier",
+					tDef.c,
+					mat,
+					Vector3.new(tDef.w, tDef.h, spanLen),
+					CFrame.lookAt((aPt + bPt) * 0.5, bPt, upVec)
+				)
+				safeParent(p)
+			end
+		end
+
+		-- Helper bersama: distribusi jarak props simetris dari kedua ujung (identik untuk Median & Side Props)
+		local totalRoadArcLen = centerlineArcLength[totalNumSegments + 1] or 0
+		local function computeSymmetricPropDists(totalLen: number, spacing: number, maxCount: number): { number }
+			local dists: { number } = {}
+			if totalLen < math.max(spacing * 0.45, 6) then
+				return dists
+			end
+			local count = math.clamp(math.round(totalLen / spacing), 1, maxCount)
+			local step = totalLen / count
+			for k = 1, count do
+				table.insert(dists, (k - 0.5) * step)
+			end
+			return dists
+		end
+
+		local function sampleRoadAtArc(sTarget: number): (CFrame, number, number, number)
+			local clampedS = math.clamp(sTarget, 0, totalRoadArcLen)
+			local lo, hi = 1, totalNumSegments
+			while lo < hi do
+				local mid = math.floor((lo + hi) * 0.5)
+				if centerlineArcLength[mid + 1] < clampedS then
+					lo = mid + 1
+				else
+					hi = mid
 				end
 			end
+			local s0, s1 = centerlineArcLength[lo], centerlineArcLength[lo + 1]
+			local t = if s1 - s0 > 1e-5 then math.clamp((clampedS - s0) / (s1 - s0), 0, 1) else 0
+			local cf = sliceCFrames[lo]:Lerp(sliceCFrames[lo + 1], t)
+			local hw = sliceHalfWidths[lo] + (sliceHalfWidths[lo + 1] - sliceHalfWidths[lo]) * t
+			local sw = sliceSwWidths[lo] + (sliceSwWidths[lo + 1] - sliceSwWidths[lo]) * t
+			local hSide = sliceSideHeights[lo] + (sliceSideHeights[lo + 1] - sliceSideHeights[lo]) * t
+			return cf, hw, sw, hSide
+		end
 
+		-- Helper lampu jalan arsitektural (tiang silinder meruncing + lengan cobra-head + flens + LED, det = +1!)
+		local function emitArchitecturalLamp(
+			anchorPos: Vector3,
+			armDirX: Vector3,
+			poleH: number,
+			armReach: number,
+			isDouble: boolean,
+			pedestalW: number,
+			pedestalH: number
+		)
+			if aborted then
+				return
+			end
+			local flatX = Vector3.new(armDirX.X, 0, armDirX.Z)
+			flatX = if flatX.Magnitude > 1e-3 then flatX.Unit else Vector3.xAxis
+			local baseCF = CFrame.fromMatrix(anchorPos, flatX, Vector3.yAxis)
+			local poleCol = Color3.fromRGB(64, 70, 80)
+			local poleTopCol = Color3.fromRGB(76, 82, 92)
+			local darkMetal = Color3.fromRGB(46, 50, 58)
+
+			local function makeCyl(name: string, col: Color3, mat: Enum.Material, len: number, dia: number, cf: CFrame, collide: boolean)
+				local p = createPart(name, col, mat, Vector3.new(len, dia, dia), cf)
+				p.Shape = Enum.PartType.Cylinder
+				p.CanCollide = collide
+				safeParent(p)
+			end
+
+			if pedestalH > 0.05 then
+				local sink = math.min(0.18, pedestalH * 0.4)
+				safeParent(createPart("LampBase", Color3.fromRGB(122, 126, 134), Enum.Material.Concrete, Vector3.new(pedestalW, pedestalH + sink, pedestalW), baseCF * CFrame.new(0, (pedestalH - sink) * 0.5, 0)))
+			end
+			local flangeW = math.max(0.68, pedestalW * 0.86)
+			safeParent(createPart("LampFlange", darkMetal, Enum.Material.Metal, Vector3.new(flangeW, 0.14, flangeW), baseCF * CFrame.new(0, pedestalH + 0.07, 0)))
+
+			local shaftBaseY = pedestalH + 0.14
+			local shaftH = math.max(4, poleH - shaftBaseY)
+			local lowH = shaftH * 0.46
+			local highH = shaftH - lowH + 0.2
+			local rotVert = CFrame.Angles(0, 0, math.pi * 0.5)
+			makeCyl("LampPoleLower", poleCol, Enum.Material.Metal, lowH, 0.58, baseCF * CFrame.new(0, shaftBaseY + lowH * 0.5, 0) * rotVert, true)
+			makeCyl("LampPoleUpper", poleTopCol, Enum.Material.Metal, highH, 0.40, baseCF * CFrame.new(0, shaftBaseY + lowH + highH * 0.5 - 0.1, 0) * rotVert, true)
+			makeCyl("LampCap", darkMetal, Enum.Material.Metal, 0.24, 0.48, baseCF * CFrame.new(0, poleH + 0.08, 0) * rotVert, false)
+
+			local armBaseY = poleH - 0.55
+			local tilt = math.rad(10)
+			local cosT, sinT = math.cos(tilt), math.sin(tilt)
+			local sides = if isDouble then { -1, 1 } else { 1 }
+			makeCyl("LampCollar", darkMetal, Enum.Material.Metal, 0.48, 0.54, baseCF * CFrame.new(0, armBaseY, 0) * rotVert, false)
+			for _, sgn in sides do
+				local midX = sgn * (armReach * 0.5 * cosT)
+				local midY = armBaseY + (armReach * 0.5 * sinT)
+				makeCyl("LampArm", poleTopCol, Enum.Material.Metal, armReach, 0.26, baseCF * CFrame.new(midX, midY, 0) * CFrame.Angles(0, 0, sgn * tilt), false)
+				local tipX = sgn * (armReach * cosT)
+				local tipY = armBaseY + (armReach * sinT)
+				local head = createPart("LampHead", darkMetal, Enum.Material.Metal, Vector3.new(2.2, 0.26, 1.12), baseCF * CFrame.new(tipX, tipY + 0.04, 0))
+				head.CanCollide = false
+				safeParent(head)
+				local glow = createPart("LampGlow", Color3.fromRGB(255, 232, 186), Enum.Material.Neon, Vector3.new(1.75, 0.14, 0.84), baseCF * CFrame.new(tipX, tipY - 0.12, 0))
+				glow.CanCollide = false
+				local pl = Instance.new("PointLight")
+				pl.Color = Color3.fromRGB(255, 226, 174)
+				pl.Brightness = 1.6
+				pl.Range = 44
+				pl.Parent = glow
+				safeParent(glow)
+			end
+		end
+
+		local hasLeftRail = guardrail == "Both" or guardrail == "Left"
+		local hasRightRail = guardrail == "Both" or guardrail == "Right"
+		if (hasLeftRail or hasRightRail) and not aborted then
+			local distAcc = 0
+			local nextPost = 0
+			local postIndex = 0
 			for i = 1, totalNumSegments do
 				if aborted then
 					break
@@ -1575,49 +1793,222 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					local railOn = (sgn < 0 and hasLeftRail) or (sgn > 0 and hasRightRail)
 					if railOn then
 						local sideEnabled = (sgn < 0 and hasLeftSide) or (sgn > 0 and hasRightSide)
-						local edgeLatA = sgn * math.max(0.2, hwA - 0.4)
-						local edgeLatB = sgn * math.max(0.2, hwB - 0.4)
 						local baseHA = if sideEnabled and swA > 0.05 then hSideA else hRoadTop
 						local baseHB = if sideEnabled and swB > 0.05 then hSideB else hRoadTop
-						local a0 = fa * Vector3.new(edgeLatA, baseHA + 2.2, 0)
-						local a1 = fb * Vector3.new(edgeLatB, baseHB + 2.2, 0)
-						local rLen = (a1 - a0).Magnitude
-						if rLen > 0.05 then
-							local rail = createPart("Guardrail", Color3.fromRGB(168, 174, 182), Enum.Material.DiamondPlate, Vector3.new(0.32, 0.85, rLen + 0.06), CFrame.lookAt((a0 + a1) * 0.5, a1, fa.UpVector))
-							safeParent(rail)
-						end
-						if distAcc >= nextPost or i == 1 or i == totalNumSegments then
-							local post = createPart("GuardPost", Color3.fromRGB(108, 114, 122), Enum.Material.Metal, Vector3.new(0.36, 2.6, 0.36), fa * CFrame.new(edgeLatA, baseHA + 1.3, 0))
-							safeParent(post)
-						end
-					end
-				end
-				if distAcc >= nextPost then
-					nextPost = distAcc + 12
-				end
-				if autoProps ~= "None" and (distAcc + segLen) >= nextProp then
-					local tProp = math.clamp((nextProp - distAcc) / segLen, 0, 1)
-					local cfProp = fa:Lerp(fb, tProp)
-					local hwProp = hwA + (hwB - hwA) * tProp
-					local swProp = swA + (swB - swA) * tProp
-					local hSideProp = hSideA + (hSideB - hSideA) * tProp
-					local edgeL = -math.max(0.2, hwProp - 0.9)
-					local edgeR = math.max(0.2, hwProp - 0.9)
-					local yL = if hasLeftSide and swProp > 0.05 then hSideProp else hRoadTop
-					local yR = if hasRightSide and swProp > 0.05 then hSideProp else hRoadTop
-					if autoProps == "Bollard" then
-						addPropAt(cfProp * Vector3.new(edgeL, yL, 0), -cfProp.RightVector)
-						addPropAt(cfProp * Vector3.new(edgeR, yR, 0), cfProp.RightVector)
-					else
-						if math.floor(nextProp / propSpacing) % 2 == 0 then
-							addPropAt(cfProp * Vector3.new(edgeR, yR, 0), cfProp.RightVector)
+						if guardrailStyle == "Jersey" then
+							local outerJerseyW = 1.9
+							local latA = sgn * math.max(0.2, hwA - outerJerseyW * 0.5)
+							local latB = sgn * math.max(0.2, hwB - outerJerseyW * 0.5)
+							emitJerseySegment(fa, fb, latA, latB, baseHA, baseHB, outerJerseyW, 3.1, medianColor, Enum.Material.Concrete)
 						else
-							addPropAt(cfProp * Vector3.new(edgeL, yL, 0), -cfProp.RightVector)
+							local edgeLatA = sgn * math.max(0.2, hwA - 0.4)
+							local edgeLatB = sgn * math.max(0.2, hwB - 0.4)
+							local a0 = fa * Vector3.new(edgeLatA, baseHA + 2.2, 0)
+							local a1 = fb * Vector3.new(edgeLatB, baseHB + 2.2, 0)
+							local rLen = (a1 - a0).Magnitude
+							if rLen > 0.05 then
+								local upRaw = fa.UpVector + fb.UpVector
+								local upVec = if upRaw.Magnitude > 1e-4 then upRaw.Unit else fa.UpVector
+								local rail = createPart("Guardrail", Color3.fromRGB(174, 180, 188), Enum.Material.DiamondPlate, Vector3.new(0.32, 0.92, rLen + 0.08), CFrame.lookAt((a0 + a1) * 0.5, a1, upVec))
+								safeParent(rail)
+							end
 						end
 					end
-					nextProp += propSpacing
+				end
+				if guardrailStyle ~= "Jersey" then
+					local guardCount = 0
+					while nextPost <= distAcc + segLen + 1e-3 and guardCount < 250 do
+						local tP = math.clamp((nextPost - distAcc) / segLen, 0, 1)
+						local cfP = fa:Lerp(fb, tP)
+						local hwP = hwA + (hwB - hwA) * tP
+						local swP = swA + (swB - swA) * tP
+						local hSideP = hSideA + (hSideB - hSideA) * tP
+						for _, sgn in { -1, 1 } do
+							local railOn = (sgn < 0 and hasLeftRail) or (sgn > 0 and hasRightRail)
+							if railOn then
+								local sideEnabled = (sgn < 0 and hasLeftSide) or (sgn > 0 and hasRightSide)
+								local edgeLatP = sgn * math.max(0.2, hwP - 0.4)
+								local baseHP = if sideEnabled and swP > 0.05 then hSideP else hRoadTop
+								safeParent(createPart("GuardPost", Color3.fromRGB(108, 114, 122), Enum.Material.Metal, Vector3.new(0.36, 2.7, 0.36), cfP * CFrame.new(edgeLatP, baseHP + 1.35, 0)))
+								if postIndex % 2 == 0 then
+									local ref = createPart("GuardReflector", Color3.fromRGB(255, 196, 52), Enum.Material.Neon, Vector3.new(0.42, 0.24, 0.16), cfP * CFrame.new(edgeLatP, baseHP + 2.32, 0))
+									ref.CanCollide = false
+									safeParent(ref)
+								end
+							end
+						end
+						nextPost += 12
+						postIndex += 1
+						guardCount += 1
+						if guardCount % 25 == 0 then
+							parameters:Pause()
+						end
+					end
 				end
 				distAcc += segLen
+			end
+		end
+
+		-- Roadside Props (StreetLamp / Bollard): memakai distribusi jarak simetris identik dengan Median Props!
+		if autoProps ~= "None" and not aborted then
+			local sideDists = computeSymmetricPropDists(totalRoadArcLen, propSpacing, 160)
+			local function emitSideProp(anchorPos: Vector3, inwardDir: Vector3)
+				if aborted then
+					return
+				end
+				if autoProps == "StreetLamp" then
+					emitArchitecturalLamp(anchorPos, inwardDir, 16, 4.6, false, 1.05, 0.65)
+				elseif autoProps == "Bollard" then
+					local flatIn = Vector3.new(inwardDir.X, 0, inwardDir.Z)
+					flatIn = if flatIn.Magnitude > 1e-3 then flatIn.Unit else Vector3.xAxis
+					local baseCF = CFrame.fromMatrix(anchorPos, flatIn, Vector3.yAxis)
+					local body = createPart("BollardBody", Color3.fromRGB(58, 62, 70), Enum.Material.Metal, Vector3.new(3.1, 0.62, 0.62), baseCF * CFrame.new(0, 1.55, 0) * CFrame.Angles(0, 0, math.pi * 0.5))
+					body.Shape = Enum.PartType.Cylinder
+					safeParent(body)
+					local strip = createPart("BollardStrip", Color3.fromRGB(245, 190, 72), Enum.Material.Neon, Vector3.new(0.36, 0.66, 0.66), baseCF * CFrame.new(0, 2.65, 0) * CFrame.Angles(0, 0, math.pi * 0.5))
+					strip.Shape = Enum.PartType.Cylinder
+					strip.CanCollide = false
+					safeParent(strip)
+				end
+			end
+
+			for idx, sDist in sideDists do
+				if aborted then
+					break
+				end
+				if idx % 10 == 0 then
+					parameters:Pause()
+				end
+				local cfP, hwP, swP, hSideP = sampleRoadAtArc(sDist)
+				local insetL = if hasLeftRail and guardrailStyle == "Jersey" then 2.55 else 1.05
+				local insetR = if hasRightRail and guardrailStyle == "Jersey" then 2.55 else 1.05
+				local edgeL = -math.max(0.2, hwP - insetL)
+				local edgeR = math.max(0.2, hwP - insetR)
+				local yL = if hasLeftSide and swP > 0.05 then hSideP else hRoadTop
+				local yR = if hasRightSide and swP > 0.05 then hSideP else hRoadTop
+				if propSide == "Left" then
+					emitSideProp(cfP * Vector3.new(edgeL, yL, 0), cfP.RightVector)
+				elseif propSide == "Right" then
+					emitSideProp(cfP * Vector3.new(edgeR, yR, 0), -cfP.RightVector)
+				elseif propSide == "Zigzag" then
+					if idx % 2 == 1 then
+						emitSideProp(cfP * Vector3.new(edgeR, yR, 0), -cfP.RightVector)
+					else
+						emitSideProp(cfP * Vector3.new(edgeL, yL, 0), cfP.RightVector)
+					end
+				else
+					emitSideProp(cfP * Vector3.new(edgeL, yL, 0), cfP.RightVector)
+					emitSideProp(cfP * Vector3.new(edgeR, yR, 0), -cfP.RightVector)
+				end
+			end
+		end
+
+		-- Center Median Highway (Jersey / Guardrail / Island) + Median Props (DoubleLamp / Reflector)
+		if effMedianW > 0.01 and not aborted then
+			local medDist = 0
+			local nextMedPost = 0
+			local nextDelin = 14
+			local jerseyBaseW = math.clamp(effMedianW * 0.42, 1.6, 2.5)
+			local jerseyH = 3.45
+			local islandHalf = math.max(0.75, medHalf - math.min(0.9, medHalf * 0.25))
+			local islandCurbW = math.min(0.75, islandHalf * 0.38)
+			local islandH = 0.80
+			local medPropBaseY = if medianStyle == "Jersey"
+				then jerseyH
+				elseif medianStyle == "Island" then islandH
+				else 0
+
+			for i = 1, totalNumSegments do
+				if aborted then
+					break
+				end
+				parameters:Pause()
+				local fa, fb = sliceCFrames[i], sliceCFrames[i + 1]
+				local segLen = (fb.Position - fa.Position).Magnitude
+				if segLen < 1e-3 then
+					continue
+				end
+				local upRaw = fa.UpVector + fb.UpVector
+				local upVec = if upRaw.Magnitude > 1e-4 then upRaw.Unit else fa.UpVector
+				local spanLen = segLen + 0.08
+
+				if medianStyle == "Jersey" then
+					emitJerseySegment(fa, fb, 0, 0, hRoadTop, hRoadTop, jerseyBaseW, jerseyH, medianColor, medianMaterial)
+					local dCnt = 0
+					while nextDelin <= medDist + segLen and dCnt < 120 do
+						local tD = math.clamp((nextDelin - medDist) / segLen, 0, 1)
+						local cfD = fa:Lerp(fb, tD)
+						local ref = createPart("MedianCatEye", Color3.fromRGB(255, 180, 38), Enum.Material.Neon, Vector3.new(0.55, 0.16, 0.65), cfD * CFrame.new(0, hRoadTop + jerseyH + 0.06, 0))
+						ref.CanCollide = false
+						safeParent(ref)
+						nextDelin += 28
+						dCnt += 1
+					end
+				elseif medianStyle == "Guardrail" then
+					local railOff = math.min(0.60, medHalf * 0.45)
+					for _, sgn in { -1, 1 } do
+						local aTop = fa * Vector3.new(sgn * railOff, hRoadTop + 2.1, 0)
+						local bTop = fb * Vector3.new(sgn * railOff, hRoadTop + 2.1, 0)
+						safeParent(createPart("MedianGuardrail", Color3.fromRGB(174, 180, 188), Enum.Material.DiamondPlate, Vector3.new(0.28, 0.92, spanLen), CFrame.lookAt((aTop + bTop) * 0.5, bTop, upVec)))
+						local aLow = fa * Vector3.new(sgn * railOff, hRoadTop + 1.05, 0)
+						local bLow = fb * Vector3.new(sgn * railOff, hRoadTop + 1.05, 0)
+						safeParent(createPart("MedianRubRail", Color3.fromRGB(122, 128, 136), Enum.Material.Metal, Vector3.new(0.20, 0.34, spanLen), CFrame.lookAt((aLow + bLow) * 0.5, bLow, upVec)))
+					end
+					local pCnt = 0
+					while nextMedPost <= medDist + segLen + 1e-3 and pCnt < 250 do
+						local tP = math.clamp((nextMedPost - medDist) / segLen, 0, 1)
+						local cfP = fa:Lerp(fb, tP)
+						safeParent(createPart("MedianPost", Color3.fromRGB(98, 104, 112), Enum.Material.Metal, Vector3.new(0.42, 2.7, 0.42), cfP * CFrame.new(0, hRoadTop + 1.35, 0)))
+						nextMedPost += 12
+						pCnt += 1
+					end
+				elseif medianStyle == "Island" then
+					local curbCol = Color3.fromRGB(194, 198, 204)
+					for _, sgn in { -1, 1 } do
+						local cLat = sgn * (islandHalf - islandCurbW * 0.5)
+						local aC = fa * Vector3.new(cLat, hRoadTop + islandH * 0.5, 0)
+						local bC = fb * Vector3.new(cLat, hRoadTop + islandH * 0.5, 0)
+						safeParent(createPart("MedianCurb", curbCol, Enum.Material.Concrete, Vector3.new(islandCurbW, islandH, spanLen), CFrame.lookAt((aC + bC) * 0.5, bC, upVec)))
+					end
+					local innerSpan = math.max(0.1, (islandHalf - islandCurbW) * 2)
+					local aIn = fa * Vector3.new(0, hRoadTop + (islandH - 0.06) * 0.5, 0)
+					local bIn = fb * Vector3.new(0, hRoadTop + (islandH - 0.06) * 0.5, 0)
+					safeParent(createPart("MedianFill", medianColor, medianMaterial, Vector3.new(innerSpan, islandH - 0.06, spanLen), CFrame.lookAt((aIn + bIn) * 0.5, bIn, upVec)))
+				end
+				medDist += segLen
+			end
+
+			if medianProps ~= "Off" and not aborted then
+				local medDists = computeSymmetricPropDists(totalRoadArcLen, medianPropSpacing, 120)
+				local armReach = math.clamp(medHalf + 4.8, 5.2, 11.5)
+				local medPedW = if medianStyle == "Jersey" then math.min(0.92, jerseyBaseW * 0.44) else 1.15
+				local medPedH = if medianStyle == "Jersey" then 0.38 else 0.72
+				for idx, sDist in medDists do
+					if aborted then
+						break
+					end
+					if idx % 10 == 0 then
+						parameters:Pause()
+					end
+					local cfM = sampleRoadAtArc(sDist)
+					local anchor = cfM * Vector3.new(0, hRoadTop + medPropBaseY, 0)
+					if medianProps == "DoubleLamp" then
+						emitArchitecturalLamp(anchor, cfM.RightVector, 20, armReach, true, medPedW, medPedH)
+					elseif medianProps == "Reflector" then
+						local flatR = Vector3.new(cfM.RightVector.X, 0, cfM.RightVector.Z)
+						flatR = if flatR.Magnitude > 1e-3 then flatR.Unit else Vector3.xAxis
+						local baseCF = CFrame.fromMatrix(anchor, flatR, Vector3.yAxis)
+						local postH = if medianStyle == "Jersey" then 1.35 else 2.8
+						local body = createPart("MedianReflectorPost", Color3.fromRGB(52, 56, 64), Enum.Material.Metal, Vector3.new(postH, 0.30, 0.30), baseCF * CFrame.new(0, postH * 0.5, 0) * CFrame.Angles(0, 0, math.pi * 0.5))
+						body.Shape = Enum.PartType.Cylinder
+						body.CanCollide = false
+						safeParent(body)
+						local band = createPart("MedianReflectorBand", Color3.fromRGB(255, 182, 42), Enum.Material.Neon, Vector3.new(0.42, 0.36, 0.36), baseCF * CFrame.new(0, postH - 0.38, 0) * CFrame.Angles(0, 0, math.pi * 0.5))
+						band.Shape = Enum.PartType.Cylinder
+						band.CanCollide = false
+						safeParent(band)
+					end
+				end
 			end
 		end
 
@@ -1807,8 +2198,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					if duSeg < 1e-6 or cB - cA <= 1e-5 then
 						continue
 					end
-					local paFull = sliceCFrames[i] * Vector3.new(latAt(i), hRoadTop + 0.05, 0)
-					local pbFull = sliceCFrames[i + 1] * Vector3.new(latAt(i + 1), hRoadTop + 0.05, 0)
+					local paFull = sliceCFrames[i] * Vector3.new(latAt(i), hRoadTop + MARK_Y_OFFSET, 0)
+					local pbFull = sliceCFrames[i + 1] * Vector3.new(latAt(i + 1), hRoadTop + MARK_Y_OFFSET, 0)
 					local fracA = (cA - uSegA) / duSeg
 					local fracB = (cB - uSegA) / duSeg
 					local paBase = paFull:Lerp(pbFull, fracA)
@@ -1897,8 +2288,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					if duSeg < 1e-6 or cB - cA <= 1e-5 then
 						continue
 					end
-					local paFull = sliceCFrames[i] * Vector3.new(latAt(i), hRoadTop + 0.05, 0)
-					local pbFull = sliceCFrames[i + 1] * Vector3.new(latAt(i + 1), hRoadTop + 0.05, 0)
+					local paFull = sliceCFrames[i] * Vector3.new(latAt(i), hRoadTop + MARK_Y_OFFSET, 0)
+					local pbFull = sliceCFrames[i + 1] * Vector3.new(latAt(i + 1), hRoadTop + MARK_Y_OFFSET, 0)
 					local fracA = (cA - uSegA) / duSeg
 					local fracB = (cB - uSegA) / duSeg
 					local paBase = paFull:Lerp(pbFull, fracA)
@@ -1996,9 +2387,13 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 						break
 					end
 					local lat = startLat + k * periodCW
+					-- Jangan menggambar strip zebra cross menembus Center Median bila aktif
+					if effMedianW > 0.01 and math.abs(lat) < medHalf + 0.5 then
+						continue
+					end
 					for st = 1, steps do
-						local pA = sampleCFs[st] * Vector3.new(lat, hRoadTop + 0.05, 0)
-						local pB = sampleCFs[st + 1] * Vector3.new(lat, hRoadTop + 0.05, 0)
+						local pA = sampleCFs[st] * Vector3.new(lat, hRoadTop + MARK_Y_OFFSET, 0)
+						local pB = sampleCFs[st + 1] * Vector3.new(lat, hRoadTop + MARK_Y_OFFSET, 0)
 						local segLen = (pB - pA).Magnitude
 						if segLen >= 0.05 then
 							local dirU = (pB - pA) / segLen
@@ -2019,18 +2414,28 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					end
 					local cfSt, rHSt = sampleAtArc(stBar.s)
 					local stopSpan = safeCrosswalkSpan(rHSt)
-					local latA, latB
+					local minInner = if effMedianW > 0.01 then (medHalf + 0.65) else (centerBundleHalf + 0.65)
 					if stBar.latSign == 0 then
-						latA = -stopSpan
-						latB = stopSpan
+						if effMedianW > 0.01 then
+							local innerC = math.min(minInner, stopSpan * 0.55)
+							for _, sgn in { -1, 1 } do
+								local pA = cfSt * Vector3.new(sgn * innerC, hRoadTop + MARK_Y_OFFSET, 0)
+								local pB = cfSt * Vector3.new(sgn * stopSpan, hRoadTop + MARK_Y_OFFSET, 0)
+								emitMarkingPart(pA, pB, cfSt.UpVector, cwColor, cwMaterial, cwStopW, 0)
+							end
+						else
+							local pA = cfSt * Vector3.new(-stopSpan, hRoadTop + MARK_Y_OFFSET, 0)
+							local pB = cfSt * Vector3.new(stopSpan, hRoadTop + MARK_Y_OFFSET, 0)
+							emitMarkingPart(pA, pB, cfSt.UpVector, cwColor, cwMaterial, cwStopW, 0)
+						end
 					else
-						local innerClear = math.min(centerBundleHalf + 0.65, stopSpan * 0.4)
-						latA = stBar.latSign * innerClear
-						latB = stBar.latSign * stopSpan
+						local innerClear = math.min(minInner, stopSpan * 0.55)
+						local latA = stBar.latSign * innerClear
+						local latB = stBar.latSign * stopSpan
+						local pA = cfSt * Vector3.new(latA, hRoadTop + MARK_Y_OFFSET, 0)
+						local pB = cfSt * Vector3.new(latB, hRoadTop + MARK_Y_OFFSET, 0)
+						emitMarkingPart(pA, pB, cfSt.UpVector, cwColor, cwMaterial, cwStopW, 0)
 					end
-					local pA = cfSt * Vector3.new(latA, hRoadTop + 0.05, 0)
-					local pB = cfSt * Vector3.new(latB, hRoadTop + 0.05, 0)
-					emitMarkingPart(pA, pB, cfSt.UpVector, cwColor, cwMaterial, cwStopW, 0)
 				end
 			end
 		end

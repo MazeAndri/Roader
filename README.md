@@ -4,7 +4,7 @@
 
 # Roader
 
-A procedural road, bridge, and sidewalk builder plugin for **Roblox Studio**.
+A procedural road, highway, bridge, and sidewalk builder plugin for **Roblox Studio**.
 
 Built by **Andri Hermawan** (`@Andri_Hermawan2` on Roblox · [`@MazeAndri`](https://github.com/MazeAndri) on GitHub) from Indonesia, expanding upon the MIT-licensed [`stravant/roblox-roadhelper`](https://github.com/stravant/roblox-roadhelper) foundation by Mark Langen (`@stravant`).
 
@@ -15,13 +15,19 @@ Roader relies on Roblox Studio's **`ProceduralModel`** instance. Before using th
 ## What Roader Adds
 
 - **Four procedural segment types:**
-  - `StraightRoad` — lightweight straight road geometry with grade, thickness taper, and per-endpoint width/lane/sidewalk transitions.
-  - `CurveRoad` — smooth curved, graded, and banked road decks built from tight seam-free wedges with per-endpoint width/lane/sidewalk transitions.
+  - `StraightRoad` — lightweight straight road geometry with grade, thickness taper, per-endpoint width/lane/sidewalk transitions, and full Highway mode.
+  - `CurveRoad` — smooth curved, graded, and banked road decks built from tight seam-free wedges with width/lane transitions and full Highway mode.
   - `RoadIntersection` — automatic T and X junctions with curved sidewalk corners, continuous edge markings, skewed-angle auto-sizing, and sidewalk-to-sidewalk zebra crosswalks.
-  - `BridgeRoad` — flat-locked bridge spans with four superstructure styles (`Girder`, `Truss`, `Arch`, `CableStayed`) and three civil pillar styles (`Pier` with tapered pier caps and bearings, `Cutwater` river wall piers with pile caps, and masonry `Arch` viaducts with mitered wedge arch rings, flush end abutments, and stone cornices).
-- **Precision handles & alignment:** 3D `DraggerFramework` handles, live drag-to-extend, joint auto-snapping, `Auto Snap Straight`, 1-click `Snap Straight` / `Level`, and exact `Node Position (X, Y, Z)` editing.
-- **Solid thickness & smooth width/lane transitions:** Bottom-anchored `Road Thickness` (up to 120 studs, growing upward from `Y = 0`) with 1-click `Smooth Taper`, plus per-node `Lane Count`, `Lane Width`, and `Sidewalk Width` tapering (`Smooth` C1 / `Linear`, 1-click `Smooth Width`, and auto-taper on drag-snap).
-- **Sidewalks, markings, crosswalks & props:** Configurable left/right/both sidewalks with two-tone striped curbs, tile joints, sidewalk markers, independent `Center` / `Side` / `Edge` lane markings, customizable 3D **`Zebra` Crosswalks** with **Stop Line** modes (`Off` / `Full` / `Left` LHD / `Right` RHD), guardrails, and roadside props (`Lamp`, `Bollard`).
+  - `BridgeRoad` — flat-locked bridge spans with Highway median/shoulder support, four superstructure styles (`Girder`, `Truss`, `Arch`, `CableStayed`), and three civil pillar styles (`Pier`, `Cutwater`, and masonry `Arch` viaducts).
+- **Full Highway System (`v1.2.0`):**
+  - 3D **Center Median** (`Off` / `Jersey` concrete barrier / `Guardrail` double steel rail / `Island` raised curbed planter) with configurable width, material, and **Median Props** (`Double Lamp`, `Reflector`).
+  - Paved **Hard Shoulder** (emergency lane) rendered flush with zero Z-fighting and automatic outer `Edge` marking placement, plus selectable **Outer Barrier Style** (`Metal` W-beam / `Jersey` concrete).
+  - Ready-to-use **`Highway` Preset** (10-lane divided expressway with Jersey median, shoulders, and synced lamps) and 1-click **`Apply Highway Style`** button.
+- **5-Tab Obsidian Studio UI & 3D Viewport Gizmos (`v1.2.0`):**
+  - Compact sticky 5-tab interface (`Road | Style | Edge | Build | Tools`) that replaces long vertical scrolling in both floating and docked panels.
+  - Redesigned **3D Obsidian Sculpted Viewport Gizmos** — symmetric radial fan badges (`Curve Left`, `Intersection`, `Straight`, `Bridge`, `Curve Right`) with 90° curved turn arrows, miniature 3D arch bridge icon, hover guide line & Obsidian tooltip pill, plus a sleek camera-facing **Obsidian Core** center node.
+- **Precision alignment & smooth transitions:** Live drag-to-extend, joint auto-snapping, `Auto Snap Straight`, 1-click `Snap Straight` / `Level`, exact `Node Position (X, Y, Z)`, bottom-anchored `Road Thickness` (up to 120 studs) with 1-click `Smooth Taper`, and per-node `Lane Count` / `Lane Width` / `Sidewalk Width` tapering (`Smooth` C1 / `Linear`).
+- **Sidewalks, flush markings, crosswalks & unified props:** Configurable sidewalks with striped curbs, tile joints, and sidewalk markers; flush `0.05`-stud `Center` / `Side` / `Edge` markings & 3D **`Zebra` Crosswalks** with **Stop Line** modes (`Off` / `Full` / `Left` LHD / `Right` RHD); and unified cylindrical cobra-head **Street Lamps** & **Bollards** using symmetric spacing math with `Prop Side` (`Both` / `Zigzag` / `Left` / `Right`).
 - **Terrain & production tools:** `Snap Node to Terrain`, bridge-aware `Carve & Fill Terrain` (never fills dirt beneath bridges), and `Bake Roads` to convert procedural segments into static `Model`s ready for live places.
 
 ## Installation

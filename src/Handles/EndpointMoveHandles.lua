@@ -20,11 +20,20 @@ local RoadMath = require(script.Parent.Parent.RoadMath)
 local DraggerService = game:GetService("DraggerService")
 
 local ALWAYS_ON_TOP = true
+local CULLING_MODE = Enum.AdornCullingMode.Never
 local OUTSET = 0.5
 local FREE_HANDLE_ID = "FreeDrag"
-local FREE_RADIUS = 0.77
-local FREE_HIT_RADIUS = 1.05
-local FREE_COLOR = Color3.fromRGB(245, 245, 245)
+local FREE_CORE_RADIUS = 0.44
+local FREE_RING_RADIUS = 0.62
+local FREE_DOT_RADIUS = 0.17
+local FREE_HIT_RADIUS = 0.92
+local OBSIDIAN_CORE = Color3.fromRGB(22, 24, 29)
+local RING_IDLE_COLOR = Color3.fromRGB(236, 239, 245)
+local RING_HOVER_COLOR = Color3.fromRGB(76, 136, 242)
+local DOT_IDLE_COLOR = Color3.fromRGB(76, 148, 255)
+local DOT_HOVER_COLOR = Color3.fromRGB(255, 255, 255)
+local TOOLTIP_TEXT = Color3.fromRGB(236, 239, 245)
+local TOOLTIP_SUBTEXT = Color3.fromRGB(142, 152, 172)
 local RAY_LENGTH = 10000
 
 local MoveHandleDefinitions = {
@@ -131,28 +140,161 @@ function EndpointMoveHandles:hitTest(mouseRay, ignoreExtraThreshold)
 	return closestHandleId, closestHandleDistance, ALWAYS_ON_TOP
 end
 
-function EndpointMoveHandles:_renderFreeHandle(children, hovered: boolean)
+function EndpointMoveHandles:_renderFreeHandle(children, hovered: boolean, isDragging: boolean)
 	local frame = self._frame
 	if not frame then
 		return
 	end
 	local scale = self._draggerContext:getHandleScale(frame.Position)
-	children[FREE_HANDLE_ID] = Roact.createElement("SphereHandleAdornment", {
+	local hMul = if hovered or isDragging then 1.18 else 1.0
+	local active = hovered or isDragging
+
+	-- Orientasi cincin selalu menghadap kamera (bebas singularitas saat sudut kamera tepat dari atas)
+	local camPos = self._draggerContext:getCameraCFrame().Position
+	local toCam = camPos - frame.Position
+	local ringCF: CFrame
+	if toCam.Magnitude > 1e-4 then
+		local dir = toCam.Unit
+		local upHint = if math.abs(dir.Y) > 0.98 then Vector3.zAxis else Vector3.yAxis
+		ringCF = CFrame.lookAlong(frame.Position, dir, upHint)
+	else
+		ringCF = CFrame.new(frame.Position)
+	end
+
+	-- 1. Inti Obsidian gelap (ramping & kontras tegas di atas aspal maupun beton)
+	children[FREE_HANDLE_ID .. "_Core"] = Roact.createElement("SphereHandleAdornment", {
 		Adornee = workspace.Terrain,
 		CFrame = CFrame.new(frame.Position),
-		Radius = FREE_RADIUS * scale * (if hovered then 1.2 else 1),
-		Color3 = FREE_COLOR,
-		Transparency = if hovered then 0 else 0.25,
-		AlwaysOnTop = false,
-		Shading = Enum.AdornShading.XRay,
-		ZIndex = 0,
+		Radius = FREE_CORE_RADIUS * scale * hMul,
+		Color3 = OBSIDIAN_CORE,
+		Transparency = if active then 0.02 else 0.08,
+		AlwaysOnTop = true,
+		AdornCullingMode = CULLING_MODE,
+		ZIndex = 2,
 	})
+
+	-- 2. Cincin luar menghadap kamera (putih bersih -> biru aksen saat hover/drag)
+	children[FREE_HANDLE_ID .. "_Ring"] = Roact.createElement("CylinderHandleAdornment", {
+		Adornee = workspace.Terrain,
+		CFrame = ringCF,
+		Radius = FREE_RING_RADIUS * scale * hMul,
+		InnerRadius = (FREE_CORE_RADIUS + 0.02) * scale * hMul,
+		Height = 0.04 * scale,
+		Color3 = if active then RING_HOVER_COLOR else RING_IDLE_COLOR,
+		Transparency = if active then 0 else 0.12,
+		AlwaysOnTop = true,
+		AdornCullingMode = CULLING_MODE,
+		ZIndex = 3,
+	})
+
+	-- 3. Titik bidik presisi di pusat node
+	children[FREE_HANDLE_ID .. "_Dot"] = Roact.createElement("SphereHandleAdornment", {
+		Adornee = workspace.Terrain,
+		CFrame = CFrame.new(frame.Position),
+		Radius = FREE_DOT_RADIUS * scale * hMul,
+		Color3 = if active then DOT_HOVER_COLOR else DOT_IDLE_COLOR,
+		Transparency = 0,
+		AlwaysOnTop = true,
+		AdornCullingMode = CULLING_MODE,
+		ZIndex = 4,
+	})
+
+	-- 4. Pil Tooltip Obsidian ringkas saat node tengah di-hover (sembunyi saat drag)
+	if hovered and not isDragging then
+		local vpPos, onScreen = self._draggerContext:worldToViewportPoint(frame.Position)
+		if onScreen and vpPos.Z > 0 then
+			local vpSize = self._draggerContext:getViewportSize()
+			local px = math.clamp(vpPos.X, 92, math.max(92, vpSize.X - 92))
+			local py = math.clamp(vpPos.Y + 26, 28, math.max(28, vpSize.Y - 36))
+			children.FreeMoveTooltipPortal = Roact.createElement(Roact.Portal, {
+				target = self._draggerContext:getGuiParent(),
+			}, {
+				RoaderFreeNodeTooltipGui = Roact.createElement("ScreenGui", {
+					IgnoreGuiInset = true,
+					DisplayOrder = 60,
+					ResetOnSpawn = false,
+				}, {
+					Pill = Roact.createElement("Frame", {
+						AnchorPoint = Vector2.new(0.5, 0),
+						Position = UDim2.fromOffset(px, py),
+						AutomaticSize = Enum.AutomaticSize.XY,
+						BackgroundColor3 = OBSIDIAN_CORE,
+						BackgroundTransparency = 0.06,
+						BorderSizePixel = 0,
+						Active = false,
+					}, {
+						Corner = Roact.createElement("UICorner", {
+							CornerRadius = UDim.new(0, 6),
+						}),
+						Stroke = Roact.createElement("UIStroke", {
+							Color = RING_HOVER_COLOR,
+							Thickness = 1,
+							Transparency = 0.30,
+						}),
+						Padding = Roact.createElement("UIPadding", {
+							PaddingLeft = UDim.new(0, 9),
+							PaddingRight = UDim.new(0, 9),
+							PaddingTop = UDim.new(0, 5),
+							PaddingBottom = UDim.new(0, 5),
+						}),
+						Layout = Roact.createElement("UIListLayout", {
+							FillDirection = Enum.FillDirection.Horizontal,
+							VerticalAlignment = Enum.VerticalAlignment.Center,
+							SortOrder = Enum.SortOrder.LayoutOrder,
+							Padding = UDim.new(0, 6),
+						}),
+						Dot = Roact.createElement("Frame", {
+							Size = UDim2.fromOffset(7, 7),
+							BackgroundColor3 = RING_HOVER_COLOR,
+							BorderSizePixel = 0,
+							LayoutOrder = 1,
+							Active = false,
+						}, {
+							Corner = Roact.createElement("UICorner", {
+								CornerRadius = UDim.new(1, 0),
+							}),
+						}),
+						Title = Roact.createElement("TextLabel", {
+							AutomaticSize = Enum.AutomaticSize.XY,
+							BackgroundTransparency = 1,
+							Font = Enum.Font.GothamBold,
+							TextSize = 11,
+							TextColor3 = TOOLTIP_TEXT,
+							Text = "Free Move",
+							LayoutOrder = 2,
+							Active = false,
+						}),
+						Sep = Roact.createElement("TextLabel", {
+							AutomaticSize = Enum.AutomaticSize.XY,
+							BackgroundTransparency = 1,
+							Font = Enum.Font.Gotham,
+							TextSize = 10,
+							TextColor3 = TOOLTIP_SUBTEXT,
+							Text = "\u{00B7}",
+							LayoutOrder = 3,
+							Active = false,
+						}),
+						Hint = Roact.createElement("TextLabel", {
+							AutomaticSize = Enum.AutomaticSize.XY,
+							BackgroundTransparency = 1,
+							Font = Enum.Font.Gotham,
+							TextSize = 10,
+							TextColor3 = TOOLTIP_SUBTEXT,
+							Text = "Drag node",
+							LayoutOrder = 4,
+							Active = false,
+						}),
+					}),
+				}),
+			})
+		end
+	end
 end
 
 function EndpointMoveHandles:render(hoveredHandleId)
 	local children = {}
 	if self._draggingHandleId == FREE_HANDLE_ID then
-		self:_renderFreeHandle(children, true)
+		self:_renderFreeHandle(children, true, true)
 		return Roact.createElement("Folder", {}, children)
 	end
 	if self._draggingHandleId and self._handles[self._draggingHandleId] then
@@ -185,7 +327,7 @@ function EndpointMoveHandles:render(hoveredHandleId)
 		end
 	end
 	if not self._draggingHandleId then
-		self:_renderFreeHandle(children, hoveredHandleId == FREE_HANDLE_ID)
+		self:_renderFreeHandle(children, hoveredHandleId == FREE_HANDLE_ID, false)
 	end
 	return Roact.createElement("Folder", {}, children)
 end

@@ -103,7 +103,11 @@ local SMOOTH = Enum.SurfaceType.Smooth
 local ROAD_THICKNESS = 0.2
 local CURB_HEIGHT = 1
 local MARK_WIDTH = 0.8
-local MARK_THICKNESS = 0.04
+local MARK_THICKNESS = 0.05
+-- Pusat marka tepat di setengah tebal (+0.025) agar sisi bawah persis 0.000 di atas aspal (0 melayang, 0 overlap)
+local MARK_Y_OFFSET = MARK_THICKNESS * 0.5
+local JOINT_THICKNESS = 0.02
+local JOINT_Y_OFFSET = JOINT_THICKNESS * 0.5
 local CENTER_OFFSET = 1
 local EDGE_INSET = 2.6
 local BLEND_LENGTH = 12
@@ -474,13 +478,13 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					local kMax = math.min(80, math.floor((stripLen - 0.5) / swJointSpacing))
 					for k = 1, kMax do
 						local u = (k * swJointSpacing) / stripLen
-						local pOut = at(outerA:Lerp(outerB, u), hSideTop + 0.02)
+						local pOut = at(outerA:Lerp(outerB, u), hSideTop + JOINT_Y_OFFSET)
 						local pIn = pOut + inUnit * walkSpan
 						local jp = createPart(
 							"SidewalkJoint",
 							jointColor,
 							Enum.Material.SmoothPlastic,
-							Vector3.new(walkSpan, 0.03, 0.14),
+							Vector3.new(walkSpan, JOINT_THICKNESS, 0.14),
 							CFrame.lookAt((pOut + pIn) * 0.5, pIn) * CFrame.Angles(0, -math.pi / 2, 0)
 						)
 						jp.CanCollide = false
@@ -506,8 +510,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 					for kLine = 1, n do
 						local off = (kLine - (n + 1) * 0.5) * pitch
 						local shift = inUnit * (distFromOuter + off)
-						local p0 = at(outerA + shift, hSideTop + 0.05)
-						local p1 = at(outerB + shift, hSideTop + 0.05)
+						local p0 = at(outerA + shift, hSideTop + MARK_Y_OFFSET)
+						local p1 = at(outerB + shift, hSideTop + MARK_Y_OFFSET)
 						if swMarkCfg.style == "Dashed" then
 							local period = swMarkCfg.length + swMarkCfg.gap
 							local pos = swMarkCfg.gap * 0.5
@@ -769,13 +773,13 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 							for k = 1, kMax do
 								local frac = (k * swJointSpacing) / totalWalkArc
 								local dU = rotY(v1, sweep * frac) / r
-								local pOut = at(center + dU * r, hSideTop + 0.02)
-								local pIn = at(center + dU * (r + walkSpanCorner), hSideTop + 0.02)
+								local pOut = at(center + dU * r, hSideTop + JOINT_Y_OFFSET)
+								local pIn = at(center + dU * (r + walkSpanCorner), hSideTop + JOINT_Y_OFFSET)
 								local jp = createPart(
 									"SidewalkJoint",
 									jointColor,
 									Enum.Material.SmoothPlastic,
-									Vector3.new(walkSpanCorner, 0.03, 0.14),
+									Vector3.new(walkSpanCorner, JOINT_THICKNESS, 0.14),
 									CFrame.lookAt((pOut + pIn) * 0.5, pIn) * CFrame.Angles(0, -math.pi / 2, 0)
 								)
 								jp.CanCollide = false
@@ -818,8 +822,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 										for sub = 0, subN - 1 do
 											local a0 = ang0 + (ang1 - ang0) * (sub / subN)
 											local a1 = ang0 + (ang1 - ang0) * ((sub + 1) / subN)
-											local p0 = at(center + (rotY(v1, a0) / r) * rLine, hSideTop + 0.05)
-											local p1 = at(center + (rotY(v1, a1) / r) * rLine, hSideTop + 0.05)
+											local p0 = at(center + (rotY(v1, a0) / r) * rLine, hSideTop + MARK_Y_OFFSET)
+											local p1 = at(center + (rotY(v1, a1) / r) * rLine, hSideTop + MARK_Y_OFFSET)
 											local segLen = (p1 - p0).Magnitude
 											if segLen >= 0.1 then
 												local pad = if sub > 0 then 0.03 else 0
@@ -838,8 +842,8 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 								end
 							else
 								for i = 1, steps do
-									local p0 = at(center + dirs[i] * rLine, hSideTop + 0.05)
-									local p1 = at(center + dirs[i + 1] * rLine, hSideTop + 0.05)
+									local p0 = at(center + dirs[i] * rLine, hSideTop + MARK_Y_OFFSET)
+									local p1 = at(center + dirs[i + 1] * rLine, hSideTop + MARK_Y_OFFSET)
 									local segLen = (p1 - p0).Magnitude
 									if segLen >= 0.1 then
 										local dirU = (p1 - p0) / segLen
@@ -919,7 +923,7 @@ local Generator: GeneratorModuleDefinition<typeof(defaultAttributes)> = {
 		if haveLaneMarkings then
 			local markingCount = 0
 			local function markingStrip(a: Vector3, b: Vector3, color, width, mat: Enum.Material?)
-				local pa, pb = at(a, hRoadTop + 0.05), at(b, hRoadTop + 0.05)
+				local pa, pb = at(a, hRoadTop + MARK_Y_OFFSET), at(b, hRoadTop + MARK_Y_OFFSET)
 				local len = (pb - pa).Magnitude
 				if len < 0.3 then
 					return

@@ -7,13 +7,14 @@ local e = React.createElement
 
 local Colors = require("./Colors")
 
--- Kartu seksi modern yang bisa di-collapse/expand dengan klik header, menggantikan wireframe putih lama.
+-- Kartu seksi modern (atau section datar tanpa kotak saat Flat = true untuk tampilan Tab).
 local function SubPanel(props: {
 	Title: string,
 	Padding: UDim?,
 	LayoutOrder: number?,
 	Collapsible: boolean?,
 	DefaultCollapsed: boolean?,
+	Flat: boolean?,
 	children: React.ReactElement<any>?,
 })
 	local canCollapse = if props.Collapsible == nil then true else props.Collapsible
@@ -25,6 +26,39 @@ local function SubPanel(props: {
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		Padding = props.Padding or UDim.new(0, 6),
 	})
+
+	if props.Flat then
+		local showTitle = props.Title ~= nil and props.Title ~= ""
+		return e("Frame", {
+			Size = UDim2.fromScale(1, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			LayoutOrder = props.LayoutOrder,
+			BackgroundTransparency = 1,
+		}, {
+			ListLayout = e("UIListLayout", {
+				SortOrder = Enum.SortOrder.LayoutOrder,
+				Padding = UDim.new(0, 6),
+			}),
+			SectionTitle = if showTitle
+				then e("TextLabel", {
+					Size = UDim2.new(1, 0, 0, 14),
+					BackgroundTransparency = 1,
+					TextColor3 = Colors.TEXT_MUTED,
+					Text = string.upper(props.Title),
+					TextXAlignment = Enum.TextXAlignment.Left,
+					Font = Enum.Font.GothamBold,
+					TextSize = 10,
+					LayoutOrder = 1,
+				})
+				else nil,
+			Body = e("Frame", {
+				Size = UDim2.fromScale(1, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				BackgroundTransparency = 1,
+				LayoutOrder = 2,
+			}, content),
+		})
+	end
 
 	return e("Frame", {
 		Size = UDim2.fromScale(1, 0),

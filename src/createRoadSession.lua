@@ -142,8 +142,19 @@ export type SelectionState = {
 	SidewalkHeight: number,
 	SidewalkSide: string,
 	Guardrail: string,
+	GuardrailStyle: string,
 	AutoProps: string,
+	PropSide: string,
 	PropSpacing: number,
+	-- Konfigurasi Highway (Center Median, Lampu Median, & Bahu Jalan)
+	MedianStyle: string,
+	MedianWidth: number,
+	MedianColor: Color3,
+	MedianMaterial: Enum.Material,
+	MedianProps: string,
+	MedianPropSpacing: number,
+	ShoulderWidth: number,
+	ShoulderColor: Color3,
 	IntersectionAngle: number,
 	-- Nominal corner curve radius of an intersection (half the bounding box
 	-- size in excess of the roads' widths and crosswalks; exact at 90 degrees)
@@ -236,7 +247,7 @@ local GENERATOR_MODULE_NAMES: { [RoadMath.SegmentKind]: string } = {
 -- Build a brand new segment from the generator templates packaged inside the
 -- plugin, so Roader works even in a place with no road segments yet.
 local Templates = script.Parent.Templates
-local ROADER_GEN_VERSION = "1.1.4"
+local ROADER_GEN_VERSION = "1.2.0"
 
 -- Memastikan ProceduralModel memakai generator Roader terbaru (Straight, Curve, Intersection, dan BridgeRoad).
 local function ensureRoaderGenerator(model: Model, kind: RoadMath.SegmentKind)
@@ -1847,7 +1858,17 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			template = findTemplate(kind, target)
 		end
 		local width = if presetAttributes
-			then presetAttributes.LaneCount * presetAttributes.LaneWidth + 2 * presetAttributes.SidewalkWidth
+			then (function()
+				local lc = presetAttributes.LaneCount or 2
+				local lw = presetAttributes.LaneWidth or 16
+				local sw = presetAttributes.SidewalkWidth or 0
+				local medStyle = presetAttributes.MedianStyle
+				local effMed = if type(medStyle) == "string" and medStyle ~= "Off" and lc >= 2
+					then math.clamp(presetAttributes.MedianWidth or 6, 2, 24)
+					else 0
+				local effSh = math.clamp(presetAttributes.ShoulderWidth or 0, 0, 24)
+				return lc * lw + effMed + 2 * effSh + 2 * sw
+			end)()
 			elseif template then template.Width
 			elseif selected then RoadMath.endpointWidth(selected)
 			else 64
@@ -1915,9 +1936,14 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			local baseLC = math.max(math.round((newModel:GetAttribute("LaneCount") :: number?) or 2), 1)
 			local baseLW = math.max((newModel:GetAttribute("LaneWidth") :: number?) or 24, 0.5)
 			local baseSW = math.max((newModel:GetAttribute("SidewalkWidth") :: number?) or 0, 0)
-			width = baseLC * baseLW + 2 * baseSW
+			width = baseLC * baseLW + 2 * baseSW + RoadMath.getHighwayExtraWidth(newModel, baseLC)
 		end
 		if kind == "Bridge" then
+			if presetAttributes and presetAttributes.GuardrailStyle == "Jersey" then
+				-- Jembatan memakai pagar beton parapet BridgeRailing agar tidak dobel dengan Guardrail logam standar
+				newModel:SetAttribute("Guardrail", "None")
+				newModel:SetAttribute("BridgeRailing", "Barrier")
+			end
 			newModel:SetAttribute("BridgePillarHeights", "")
 			local defPillarH = 20
 			newModel:SetAttribute("BridgePillarHeight", defPillarH)
@@ -2437,8 +2463,18 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 			SidewalkHeight = (m:GetAttribute("SidewalkHeight") :: number?) or 0.6,
 			SidewalkSide = (m:GetAttribute("SidewalkSide") :: string?) or "Both",
 			Guardrail = (m:GetAttribute("Guardrail") :: string?) or "None",
+			GuardrailStyle = (m:GetAttribute("GuardrailStyle") :: string?) or "Metal",
 			AutoProps = (m:GetAttribute("AutoProps") :: string?) or "None",
+			PropSide = (m:GetAttribute("PropSide") :: string?) or "Both",
 			PropSpacing = (m:GetAttribute("PropSpacing") :: number?) or 40,
+			MedianStyle = (m:GetAttribute("MedianStyle") :: string?) or "Off",
+			MedianWidth = (m:GetAttribute("MedianWidth") :: number?) or 6,
+			MedianColor = readCol("MedianColor", Color3.fromRGB(168, 172, 178)),
+			MedianMaterial = readMat("MedianMaterial", Enum.Material.Concrete),
+			MedianProps = (m:GetAttribute("MedianProps") :: string?) or "Off",
+			MedianPropSpacing = (m:GetAttribute("MedianPropSpacing") :: number?) or 72,
+			ShoulderWidth = (m:GetAttribute("ShoulderWidth") :: number?) or 0,
+			ShoulderColor = readCol("ShoulderColor", Color3.fromRGB(72, 76, 82)),
 			IntersectionAngle = (m:GetAttribute("IntersectionAngle") :: number?) or 90,
 			CornerRadius = (function()
 				if selected.Segment.Kind == "Intersection" then
@@ -2541,6 +2577,31 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 					size.Y,
 					math.max(2 * pinZ + 2 * newRes, size.Z + delta)
 				)
+			end
+		elseif selected.Segment.Kind ~= "Intersection"
+			and (name == "MedianStyle" or name == "MedianWidth" or name == "ShoulderWidth")
+		then
+			local model = selected.Segment.Model
+			local oldInfo = RoadMath.getSegmentInfo(model) or selected.Segment
+			if name == "MedianStyle" and typeof(value) == "string" then
+				if value ~= "Off" and ((model:GetAttribute("LaneCount") :: number?) or 1) < 2 then
+					model:SetAttribute("LaneCount", 2)
+				end
+				local curMat = model:GetAttribute("MedianMaterial")
+				if value == "Island" and (curMat == nil or curMat == Enum.Material.Concrete) then
+					model:SetAttribute("MedianMaterial", Enum.Material.Grass)
+					model:SetAttribute("MedianColor", Color3.fromRGB(76, 110, 56))
+				elseif value == "Jersey" and curMat == Enum.Material.Grass then
+					model:SetAttribute("MedianMaterial", Enum.Material.Concrete)
+					model:SetAttribute("MedianColor", Color3.fromRGB(168, 172, 178))
+				end
+			end
+			model:SetAttribute(name, value)
+			local newInfo = RoadMath.getSegmentInfo(model)
+			if newInfo and math.abs(newInfo.Width - oldInfo.Width) > 1e-4 then
+				local sol = RoadMath.solveWidthChange(oldInfo, newInfo.Width)
+				;(model :: any).Size = sol.Size
+				model:PivotTo(sol.Pivot)
 			end
 		elseif name == "RoadThickness" and typeof(value) == "number" then
 			local clamped = math.clamp(value, 0.2, 120)
@@ -2799,6 +2860,83 @@ local function createRoadSession(plugin: Plugin, isSnapStraightEnabled: (() -> b
 		updateDragger()
 		changeSignal:Fire()
 		return clamped
+	end
+
+	-- Menerapkan gaya Highway (Tol) lengkap dalam 1 klik pada segmen Straight / Curve / Bridge terpilih
+	-- tanpa menggeser posisi kedua ujungnya (otomatis kompensasi lebar via solveWidthChange).
+	function session.ApplyHighwayPreset()
+		local selected = getSelectedEndpoint()
+		if not selected or selected.Segment.Kind == "Intersection" then
+			return
+		end
+		local model = selected.Segment.Model
+		local oldInfo = RoadMath.getSegmentInfo(model) or selected.Segment
+		local curLanes = math.max(math.round((model:GetAttribute("LaneCount") :: number?) or 2), 1)
+		local targetLanes = if curLanes >= 4 and (curLanes % 2 == 0) then curLanes else 10
+		local curThick = (model:GetAttribute("RoadThickness") :: number?) or 2
+		beginRecording("Apply Highway Style")
+		ensureRoaderGenerator(model, oldInfo.Kind)
+		model:SetAttribute("LaneCount", targetLanes)
+		model:SetAttribute("LaneWidth", 15)
+		model:SetAttribute("RoadThickness", math.max(curThick, 2.5))
+		model:SetAttribute("SidewalkWidth", 0)
+		if oldInfo.Kind ~= "Bridge" then
+			setEndLayoutAttribute(model, "SidewalkWidth", "Blue", -1)
+			setEndLayoutAttribute(model, "SidewalkWidth", "Red", -1)
+		end
+		model:SetAttribute("MedianStyle", "Jersey")
+		model:SetAttribute("MedianWidth", 24)
+		model:SetAttribute("MedianColor", Color3.fromRGB(168, 172, 178))
+		model:SetAttribute("MedianMaterial", Enum.Material.Concrete)
+		model:SetAttribute("MedianProps", "DoubleLamp")
+		model:SetAttribute("MedianPropSpacing", 72)
+		model:SetAttribute("ShoulderWidth", 15)
+		model:SetAttribute("ShoulderColor", Color3.fromRGB(72, 76, 82))
+		model:SetAttribute("RoadMaterial", Enum.Material.Asphalt)
+		model:SetAttribute("RoadColor", Color3.fromRGB(36, 39, 46))
+		model:SetAttribute("HaveLaneMarkings", true)
+		model:SetAttribute("TextureLaneMarkings", false)
+		model:SetAttribute("CenterMarkStyle", "Solid")
+		model:SetAttribute("CenterMarkColor", Color3.fromRGB(238, 238, 238))
+		model:SetAttribute("CenterMarkMaterial", Enum.Material.Sand)
+		model:SetAttribute("CenterMarkLines", 1)
+		model:SetAttribute("CenterMarkWidth", 1)
+		model:SetAttribute("SideMarkStyle", "Dashed")
+		model:SetAttribute("SideMarkColor", Color3.fromRGB(235, 236, 238))
+		model:SetAttribute("SideMarkMaterial", Enum.Material.Sand)
+		model:SetAttribute("SideMarkLines", 1)
+		model:SetAttribute("SideMarkWidth", 0.5)
+		model:SetAttribute("SideMarkLength", 12)
+		model:SetAttribute("SideMarkGap", 18)
+		model:SetAttribute("EdgeMarkStyle", "Solid")
+		model:SetAttribute("EdgeMarkColor", Color3.fromRGB(238, 238, 238))
+		model:SetAttribute("EdgeMarkMaterial", Enum.Material.Sand)
+		model:SetAttribute("EdgeMarkLines", 1)
+		model:SetAttribute("EdgeMarkWidth", 1)
+		model:SetAttribute("AutoProps", "StreetLamp")
+		model:SetAttribute("PropSide", "Both")
+		model:SetAttribute("PropSpacing", 72)
+		if oldInfo.Kind == "Bridge" then
+			model:SetAttribute("Guardrail", "None")
+			model:SetAttribute("BridgeStyle", "Girder")
+			model:SetAttribute("BridgeRailing", "Barrier")
+		else
+			model:SetAttribute("Guardrail", "Both")
+			model:SetAttribute("GuardrailStyle", "Jersey")
+			model:SetAttribute("Blend", false)
+		end
+		local newInfo = RoadMath.getSegmentInfo(model)
+		if newInfo and math.abs(newInfo.Width - oldInfo.Width) > 1e-4 then
+			local sol = RoadMath.solveWidthChange(oldInfo, newInfo.Width)
+			;(model :: any).Size = sol.Size
+			model:PivotTo(sol.Pivot)
+		end
+		pcall(function()
+			(model :: any):ForceGeneration()
+		end)
+		finishRecording()
+		updateDragger()
+		changeSignal:Fire()
 	end
 
 	-- Menghapus semua width/lane/sidewalk taper pada segmen terpilih sehingga kedua ujung kembali seragam.

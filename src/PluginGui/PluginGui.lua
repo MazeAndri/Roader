@@ -11,7 +11,7 @@ local Types = require("./Types")
 
 local e = React.createElement
 
-local WINDOW_WIDTH = 268
+local WINDOW_WIDTH = 288
 local HEADER_HEIGHT = 36
 
 local function createNextOrder()
@@ -138,7 +138,7 @@ local function SessionTopInfoRow(props: {
 					BackgroundColor3 = Colors.SURFACE_WELL,
 					BorderSizePixel = 0,
 					TextColor3 = Colors.ACCENT_BLUE_HOVER,
-					Text = "v1.1.1",
+					Text = "v1.2.0",
 					Font = Enum.Font.GothamBold,
 					TextSize = 10,
 					LayoutOrder = 2,
@@ -268,12 +268,14 @@ end
 local function SessionView(props: {
 	State: Types.PluginGuiState,
 	Config: Types.PluginGuiConfig,
+	ShowHeader: boolean?,
 	ExtraRightPadding: number?,
 	OnSizeChanged: (Vector2) -> ()?,
 	children: { [string]: React.ReactNode }?,
 }): React.ReactNode
 	local state = props.State
 	local nextOrder = createNextOrder()
+	local showHeader = if props.ShowHeader ~= nil then props.ShowHeader else state.Panelized
 
 	local childrenPlusListLayout: { [string]: React.ReactNode } = table.clone(assert(props.children))
 	childrenPlusListLayout.ListLayout = e("UIListLayout", {
@@ -281,7 +283,7 @@ local function SessionView(props: {
 		Padding = UDim.new(0, 7),
 	})
 
-	local rightPad = 8 + (props.ExtraRightPadding or 0)
+	local rightPad = 10 + (props.ExtraRightPadding or 0)
 
 	return e("Frame", {
 		Size = UDim2.new(1, 0, 0, 0),
@@ -296,7 +298,7 @@ local function SessionView(props: {
 		ListLayout = e("UIListLayout", {
 			SortOrder = Enum.SortOrder.LayoutOrder,
 		}),
-		TopInfoRow = state.Panelized and e(SessionTopInfoRow, {
+		TopInfoRow = showHeader and e(SessionTopInfoRow, {
 			LayoutOrder = nextOrder(),
 			ShowHelpToggle = true,
 			Panelized = true,
@@ -311,8 +313,8 @@ local function SessionView(props: {
 		}, {
 			Padding = e("UIPadding", {
 				PaddingTop = UDim.new(0, 8),
-				PaddingBottom = UDim.new(0, if state.Panelized then 28 else 8),
-				PaddingLeft = UDim.new(0, 8),
+				PaddingBottom = UDim.new(0, 10),
+				PaddingLeft = UDim.new(0, 10),
 				PaddingRight = UDim.new(0, rightPad),
 			}),
 			Content = e("Frame", {
@@ -411,11 +413,15 @@ end
 local function ScrollableSessionView(props: {
 	State: Types.PluginGuiState,
 	Config: Types.PluginGuiConfig,
+	StickyTop: React.ReactNode?,
+	StickyBottom: React.ReactNode?,
 	children: { [string]: React.ReactNode }?,
 }): React.ReactNode
 	local state = props.State
 	local dragFunction = createBeginDragFunction(state.Settings, state.UpdatedSettings)
-	local currentDisplaySize, setCurrentDisplaySize = React.useState(320)
+	local contentHeight, setContentHeight = React.useState(260)
+	local stickyTopHeight, setStickyTopHeight = React.useState(0)
+	local stickyBottomHeight, setStickyBottomHeight = React.useState(0)
 	local viewportHeight, setViewportHeight = React.useState(getViewSize().Y)
 	local gripHovered, setGripHovered = React.useState(false)
 
@@ -444,10 +450,13 @@ local function ScrollableSessionView(props: {
 		end
 	end, {})
 
-	-- Batasi tinggi floating panel agar selalu masuk viewport laptop (768p+) tanpa memotong tombol bawah
+	-- Batasi tinggi floating panel agar selalu masuk viewport laptop (768p+) tanpa memotong header/tab/footer
 	local topMargin = math.max(28, math.abs(state.Settings.WindowPosition.Y) + 20)
 	local maxAllowedHeight = math.max(240, viewportHeight - topMargin)
-	local desiredHeight = math.max(200, currentDisplaySize + state.Settings.WindowHeightDelta)
+	local effTopH = if props.StickyTop then stickyTopHeight else 0
+	local effBottomH = if props.StickyBottom then stickyBottomHeight else 0
+	local currentDisplaySize = HEADER_HEIGHT + effTopH + contentHeight + effBottomH + 2
+	local desiredHeight = math.max(220, currentDisplaySize + state.Settings.WindowHeightDelta)
 	local finalHeight = math.min(desiredHeight, maxAllowedHeight)
 	local needsScroll = currentDisplaySize > finalHeight + 2
 
@@ -482,6 +491,21 @@ local function ScrollableSessionView(props: {
 				Panelized = state.Panelized,
 				Config = props.Config,
 			}),
+			StickyTopWrap = if props.StickyTop
+				then e("Frame", {
+					Size = UDim2.new(1, 0, 0, 0),
+					AutomaticSize = Enum.AutomaticSize.Y,
+					BackgroundTransparency = 1,
+					LayoutOrder = 2,
+					[React.Change.AbsoluteSize] = function(rbx: Frame)
+						if math.abs(rbx.AbsoluteSize.Y - stickyTopHeight) > 0.5 then
+							setStickyTopHeight(rbx.AbsoluteSize.Y)
+						end
+					end,
+				}, {
+					Inner = props.StickyTop,
+				})
+				else nil,
 			Scroll = e("ScrollingFrame", {
 				Size = UDim2.new(1, 0, 0, 0),
 				CanvasSize = UDim2.fromScale(1, 0),
@@ -492,7 +516,7 @@ local function ScrollableSessionView(props: {
 				ScrollBarThickness = if needsScroll then 4 else 0,
 				ScrollBarImageColor3 = Colors.BORDER_HOVER,
 				ScrollBarImageTransparency = 0.2,
-				LayoutOrder = 2,
+				LayoutOrder = 3,
 			}, {
 				Flex = e("UIFlexItem", {
 					FlexMode = Enum.UIFlexMode.Grow,
@@ -500,12 +524,30 @@ local function ScrollableSessionView(props: {
 				Content = e(SessionView, {
 					Config = props.Config,
 					State = state,
+					ShowHeader = false,
 					ExtraRightPadding = if needsScroll then 5 else 0,
 					OnSizeChanged = function(newSize: Vector2)
-						setCurrentDisplaySize(newSize.Y + HEADER_HEIGHT + 2)
+						if math.abs(newSize.Y - contentHeight) > 0.5 then
+							setContentHeight(newSize.Y)
+						end
 					end,
 				}, props.children),
 			}),
+			StickyBottomWrap = if props.StickyBottom
+				then e("Frame", {
+					Size = UDim2.new(1, 0, 0, 0),
+					AutomaticSize = Enum.AutomaticSize.Y,
+					BackgroundTransparency = 1,
+					LayoutOrder = 4,
+					[React.Change.AbsoluteSize] = function(rbx: Frame)
+						if math.abs(rbx.AbsoluteSize.Y - stickyBottomHeight) > 0.5 then
+							setStickyBottomHeight(rbx.AbsoluteSize.Y)
+						end
+					end,
+				}, {
+					Inner = props.StickyBottom,
+				})
+				else nil,
 		}),
 		ResizeWidget = e("TextButton", {
 			Size = UDim2.fromOffset(42, 10),
@@ -554,6 +596,8 @@ end
 local function MainGuiViewport(props: {
 	State: Types.PluginGuiState,
 	Config: Types.PluginGuiConfig,
+	StickyTop: React.ReactNode?,
+	StickyBottom: React.ReactNode?,
 	children: { [string]: React.ReactNode }?,
 })
 	local state = props.State
@@ -575,6 +619,8 @@ local function MainGuiViewport(props: {
 			then e(ScrollableSessionView, {
 				Config = props.Config,
 				State = state,
+				StickyTop = props.StickyTop,
+				StickyBottom = props.StickyBottom,
 			}, props.children)
 			else e(EmptySessionView, {
 				Config = props.Config,
@@ -650,6 +696,8 @@ end
 local function MainGuiPanelized(props: {
 	State: Types.PluginGuiState,
 	Config: Types.PluginGuiConfig,
+	StickyTop: React.ReactNode?,
+	StickyBottom: React.ReactNode?,
 	children: { [string]: React.ReactNode }?,
 }): React.ReactNode
 	local state = props.State
@@ -660,27 +708,82 @@ local function MainGuiPanelized(props: {
 			end,
 			PluginName = props.Config.PluginName,
 		})
-	else
-		return e("ScrollingFrame", {
+	elseif state.Mode ~= "active" then
+		return e("Frame", {
 			Size = UDim2.fromScale(1, 1),
-			CanvasSize = UDim2.fromScale(1, 0),
-			BorderSizePixel = 0,
 			BackgroundColor3 = Colors.SURFACE_BG,
-			AutomaticCanvasSize = Enum.AutomaticSize.Y,
-			ScrollingDirection = Enum.ScrollingDirection.Y,
-			ScrollBarThickness = 4,
-			ScrollBarImageColor3 = Colors.BORDER_HOVER,
-			ScrollBarImageTransparency = 0.25,
+			BorderSizePixel = 0,
 		}, {
-			Content = if state.Mode == "active"
-				then e(SessionView, {
+			Content = e(EmptySessionView, {
+				Config = props.Config,
+				State = state,
+			}),
+			HelpDisplay = e(HelpGui.HelpDisplay, {
+				Panelized = true,
+			}),
+		})
+	else
+		return e("Frame", {
+			Size = UDim2.fromScale(1, 1),
+			BackgroundColor3 = Colors.SURFACE_BG,
+			BorderSizePixel = 0,
+		}, {
+			LayoutLayer = e("Frame", {
+				Size = UDim2.fromScale(1, 1),
+				BackgroundTransparency = 1,
+			}, {
+				ListLayout = e("UIListLayout", {
+					SortOrder = Enum.SortOrder.LayoutOrder,
+				}),
+				Header = e(SessionTopInfoRow, {
+					LayoutOrder = 1,
+					ShowHelpToggle = true,
+					Panelized = true,
 					Config = props.Config,
-					State = state,
-				}, props.children)
-				else e(EmptySessionView, {
-					Config = props.Config,
-					State = state,
-				}, props.children),
+					HandleAction = state.HandleAction,
+				}),
+				StickyTopWrap = if props.StickyTop
+					then e("Frame", {
+						Size = UDim2.new(1, 0, 0, 0),
+						AutomaticSize = Enum.AutomaticSize.Y,
+						BackgroundTransparency = 1,
+						LayoutOrder = 2,
+					}, {
+						Inner = props.StickyTop,
+					})
+					else nil,
+				Scroll = e("ScrollingFrame", {
+					Size = UDim2.new(1, 0, 0, 0),
+					CanvasSize = UDim2.fromScale(1, 0),
+					BorderSizePixel = 0,
+					BackgroundTransparency = 1,
+					AutomaticCanvasSize = Enum.AutomaticSize.Y,
+					ScrollingDirection = Enum.ScrollingDirection.Y,
+					ScrollBarThickness = 4,
+					ScrollBarImageColor3 = Colors.BORDER_HOVER,
+					ScrollBarImageTransparency = 0.25,
+					LayoutOrder = 3,
+				}, {
+					Flex = e("UIFlexItem", {
+						FlexMode = Enum.UIFlexMode.Grow,
+					}),
+					Content = e(SessionView, {
+						Config = props.Config,
+						State = state,
+						ShowHeader = false,
+					}, props.children),
+				}),
+				StickyBottomWrap = if props.StickyBottom
+					then e("Frame", {
+						Size = UDim2.new(1, 0, 0, 0),
+						AutomaticSize = Enum.AutomaticSize.Y,
+						BackgroundTransparency = 1,
+						LayoutOrder = 4,
+					}, {
+						Inner = props.StickyBottom,
+					})
+					else nil,
+			}),
 			HelpDisplay = e(HelpGui.HelpDisplay, {
 				Panelized = true,
 			}),
@@ -691,6 +794,8 @@ end
 local function PluginGui(props: {
 	State: Types.PluginGuiState,
 	Config: Types.PluginGuiConfig,
+	StickyTop: React.ReactNode?,
+	StickyBottom: React.ReactNode?,
 	children: { [string]: React.ReactNode }?,
 })
 	local state = props.State
@@ -701,6 +806,8 @@ local function PluginGui(props: {
 		Viewport = e(state.Panelized and MainGuiPanelized or MainGuiViewport, {
 			Config = props.Config,
 			State = state,
+			StickyTop = props.StickyTop,
+			StickyBottom = props.StickyBottom,
 		}, props.children),
 	})
 end
