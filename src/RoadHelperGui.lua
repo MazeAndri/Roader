@@ -2449,52 +2449,308 @@ end
 
 local function ToolsPanel(props: {
 	SelectionState: createRoadSession.SelectionState,
+	ActiveSubTab: string,
+	SetSubTab: (string) -> (),
+	CurrentSettings: Settings.RoadHelperSettings,
+	UpdatedSettings: () -> (),
 	SnapToTerrain: () -> (),
-	CarveFillTerrain: (allRoads: boolean) -> (),
+	CarveTerrain: (allRoads: boolean, opts: createRoadSession.CarveOptions?) -> (),
+	FillSupportTerrain: (allRoads: boolean, opts: createRoadSession.FillSupportOptions?) -> (),
 	BakeRoads: (allRoads: boolean) -> (),
 	LayoutOrder: number?,
 })
 	local hasSel = props.SelectionState.Kind ~= "none"
-	return e(SubPanel, {
-		Title = "Terrain & Bake",
-		Flat = true,
-		Padding = UDim.new(0, 6),
-		LayoutOrder = props.LayoutOrder,
-	}, {
-		SnapBtn = if hasSel
-			then e(OperationButton, {
-				Text = "Snap Node to Terrain",
+	local cfg = props.CurrentSettings
+	local subTab = props.ActiveSubTab
+	local isTunnel = cfg.CarveMode == "Tunnel"
+	local nextOrder = createNextOrder()
+
+	local subChips: { [string]: any } = {
+		Carve = e(ChipForToggle, {
+			Text = "Carve",
+			IsCurrent = subTab == "Carve",
+			LayoutOrder = 1,
+			OnClick = function()
+				props.SetSubTab("Carve")
+			end,
+		}),
+		Fill = e(ChipForToggle, {
+			Text = "Fill",
+			IsCurrent = subTab == "Fill",
+			LayoutOrder = 2,
+			OnClick = function()
+				props.SetSubTab("Fill")
+			end,
+		}),
+		Bake = e(ChipForToggle, {
+			Text = "Bake",
+			IsCurrent = subTab == "Bake",
+			LayoutOrder = 3,
+			OnClick = function()
+				props.SetSubTab("Bake")
+			end,
+		}),
+	}
+
+	local children: { [string]: any } = {}
+	if hasSel then
+		children.SnapBtn = e(OperationButton, {
+			Text = "Snap Node to Terrain",
+			Height = 26,
+			Disabled = false,
+			Color = Colors.SURFACE_BUTTON,
+			HoverColor = Colors.SURFACE_BUTTON_HOVER,
+			LayoutOrder = nextOrder(),
+			OnClick = props.SnapToTerrain,
+		})
+	end
+
+	children.ToolsSubBar = e(SegmentedTrack, {
+		Children = subChips,
+		LayoutOrder = nextOrder(),
+	})
+
+	if subTab == "Carve" then
+		local modeChips: { [string]: any } = {
+			Open = e(ChipForToggle, {
+				Text = "Open Cut",
+				IsCurrent = not isTunnel,
+				LayoutOrder = 1,
+				OnClick = function()
+					cfg.CarveMode = "Open"
+					props.UpdatedSettings()
+				end,
+			}),
+			Tunnel = e(ChipForToggle, {
+				Text = "Tunnel",
+				IsCurrent = isTunnel,
+				LayoutOrder = 2,
+				OnClick = function()
+					cfg.CarveMode = "Tunnel"
+					props.UpdatedSettings()
+				end,
+			}),
+		}
+
+		children.ModeLabel = e(FieldSubLabel, {
+			Text = "Carve Mode",
+			LayoutOrder = nextOrder(),
+		})
+		children.ModeRow = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "<b>Open Cut</b>: shaves hills above roads to Air with smooth side slopes.\n<b>Tunnel</b>: bores through mountains while keeping the roof intact above (thin crusts &lt; 6 st at portals auto-open cleanly).",
+			}),
+			LayoutOrder = nextOrder(),
+			Subject = e(SegmentedTrack, { Children = modeChips }),
+		})
+
+		if isTunnel then
+			children.TunnelHeight = e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Clear headroom inside the tunnel above asphalt in studs (8–80 st; 24 st clears highway lamps).",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(NumberInput, {
+					Label = "Tunnel Height",
+					Unit = "st",
+					Value = cfg.TunnelHeight,
+					ValueEntered = function(value: number): number?
+						local v = math.clamp(math.floor(value * 10 + 0.5) / 10, 8, 80)
+						cfg.TunnelHeight = v
+						props.UpdatedSettings()
+						return v
+					end,
+				}),
+			})
+			children.TunnelMargin = e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Extra horizontal wall clearance beyond road edges inside the tunnel bore (0–24 st).",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(NumberInput, {
+					Label = "Side Margin",
+					Unit = "st",
+					Value = cfg.TunnelSideMargin,
+					ValueEntered = function(value: number): number?
+						local v = math.clamp(math.floor(value * 10 + 0.5) / 10, 0, 24)
+						cfg.TunnelSideMargin = v
+						props.UpdatedSettings()
+						return v
+					end,
+				}),
+			})
+			children.ArchRoof = e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Rounds the upper tunnel walls into a natural vaulted arch ceiling instead of a flat box roof.",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(Checkbox, {
+					Label = "Arch Roof",
+					Checked = cfg.TunnelArch,
+					Changed = function(checked: boolean)
+						cfg.TunnelArch = checked
+						props.UpdatedSettings()
+					end,
+				}),
+			})
+		else
+			children.CutSlope = e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Side slope angle of the cut hill in degrees (15° = gentle slope, 45° = standard, 85° = steep cut).",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(NumberInput, {
+					Label = "Cut Slope",
+					Unit = "°",
+					Value = cfg.CarveSlope,
+					ValueEntered = function(value: number): number?
+						local v = math.clamp(math.floor(value * 10 + 0.5) / 10, 15, 85)
+						cfg.CarveSlope = v
+						props.UpdatedSettings()
+						return v
+					end,
+				}),
+			})
+			children.CutMargin = e(HelpGui.WithHelpIcon, {
+				Help = e(HelpGui.BasicTooltip, {
+					HelpRichText = "Extra flat shoulder clearance carved beside road edges before the cut slope rises (0–24 st).",
+				}),
+				LayoutOrder = nextOrder(),
+				Subject = e(NumberInput, {
+					Label = "Side Margin",
+					Unit = "st",
+					Value = cfg.CarveSideMargin,
+					ValueEntered = function(value: number): number?
+						local v = math.clamp(math.floor(value * 10 + 0.5) / 10, 0, 24)
+						cfg.CarveSideMargin = v
+						props.UpdatedSettings()
+						return v
+					end,
+				}),
+			})
+		end
+
+		local actionLabel = if isTunnel
+			then (if hasSel then "Carve Tunnel" else "Carve All Tunnels")
+			else (if hasSel then "Carve Terrain (Above)" else "Carve All Terrain (Above)")
+		children.CarveBtn = e(OperationButton, {
+			Text = actionLabel,
+			Height = 28,
+			Disabled = false,
+			Color = Colors.ACCENT_BLUE,
+			HoverColor = Colors.ACCENT_BLUE_HOVER,
+			LayoutOrder = nextOrder(),
+			OnClick = function()
+				props.CarveTerrain(not hasSel, {
+					Mode = cfg.CarveMode,
+					SlopeDeg = cfg.CarveSlope,
+					SideMargin = if isTunnel then cfg.TunnelSideMargin else cfg.CarveSideMargin,
+					TunnelHeight = cfg.TunnelHeight,
+					TunnelArch = cfg.TunnelArch,
+				})
+			end,
+		})
+	elseif subTab == "Fill" then
+		children.FillDepth = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "Maximum thickness/depth of the support embankment below the road in studs (4–160 st, default 20 st).",
+			}),
+			LayoutOrder = nextOrder(),
+			Subject = e(NumberInput, {
+				Label = "Fill Depth",
+				Unit = "st",
+				Value = cfg.FillDepth,
+				ValueEntered = function(value: number): number?
+					local v = math.clamp(math.floor(value * 10 + 0.5) / 10, 4, 160)
+					cfg.FillDepth = v
+					props.UpdatedSettings()
+					return v
+				end,
+			}),
+		})
+		children.FillSlope = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "Embankment side slope angle in degrees (15° = wide gentle mound, 45° = standard, 85° = steep wall).",
+			}),
+			LayoutOrder = nextOrder(),
+			Subject = e(NumberInput, {
+				Label = "Fill Slope",
+				Unit = "°",
+				Value = cfg.FillSlope,
+				ValueEntered = function(value: number): number?
+					local v = math.clamp(math.floor(value * 10 + 0.5) / 10, 15, 85)
+					cfg.FillSlope = v
+					props.UpdatedSettings()
+					return v
+				end,
+			}),
+		})
+		children.FillOnVoid = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "<b>OFF (Smart Ground)</b>: stops cleanly at Terrain or Baseplate below and skips roads over empty void.\n<b>ON (Generate)</b>: builds a new sloped embankment even over empty void / terrain-less maps.",
+			}),
+			LayoutOrder = nextOrder(),
+			Subject = e(Checkbox, {
+				Label = "Fill on Void",
+				Checked = cfg.FillOnVoid,
+				Changed = function(checked: boolean)
+					cfg.FillOnVoid = checked
+					props.UpdatedSettings()
+				end,
+			}),
+		})
+		children.FillSupportBtn = e(HelpGui.WithHelpIcon, {
+			Help = e(HelpGui.BasicTooltip, {
+				HelpRichText = "Builds a sloped terrain embankment beneath elevated roads (automatically skips BridgeRoad segments).",
+			}),
+			LayoutOrder = nextOrder(),
+			Subject = e(OperationButton, {
+				Text = if hasSel then "Fill Support Below" else "Fill All Support Below",
 				Height = 28,
 				Disabled = false,
 				Color = Colors.ACCENT_BLUE,
 				HoverColor = Colors.ACCENT_BLUE_HOVER,
-				LayoutOrder = 1,
-				OnClick = props.SnapToTerrain,
-			})
-			else nil,
-		CarveBtn = e(OperationButton, {
-			Text = if hasSel then "Carve & Fill Terrain" else "Carve & Fill All Terrain",
-			Height = 28,
-			Disabled = false,
-			Color = Colors.SURFACE_BUTTON,
-			HoverColor = Colors.SURFACE_BUTTON_HOVER,
-			LayoutOrder = 2,
-			OnClick = function()
-				props.CarveFillTerrain(not hasSel)
-			end,
-		}),
-		BakeBtn = e(OperationButton, {
+				OnClick = function()
+					props.FillSupportTerrain(not hasSel, {
+						Depth = cfg.FillDepth,
+						SlopeDeg = cfg.FillSlope,
+						FillOnVoid = cfg.FillOnVoid,
+					})
+				end,
+			}),
+		})
+	else
+		children.BakeNote = e("TextLabel", {
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1,
+			Text = "Convert procedural road segments into static Models for production.",
+			TextColor3 = Colors.TEXT_MUTED,
+			TextWrapped = true,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Font = Enum.Font.GothamMedium,
+			TextSize = 11,
+			LayoutOrder = nextOrder(),
+		})
+		children.BakeBtn = e(OperationButton, {
 			Text = if hasSel then "Bake Selected to Model" else "Bake All Roads",
 			Height = 28,
 			Disabled = false,
 			Color = Colors.ACCENT_GREEN,
 			HoverColor = Colors.ACCENT_GREEN_HOVER,
-			LayoutOrder = 3,
+			LayoutOrder = nextOrder(),
 			OnClick = function()
 				props.BakeRoads(not hasSel)
 			end,
-		}),
-	})
+		})
+	end
+
+	return e(SubPanel, {
+		Title = "",
+		Flat = true,
+		Padding = UDim.new(0, 6),
+		LayoutOrder = props.LayoutOrder,
+	}, children)
 end
 
 local function AddPanel(props: {
@@ -2878,7 +3134,8 @@ local function RoadHelperGui(props: {
 	SetLaneMarkings: (mode: string) -> (),
 	SetSizing: (name: string, value: number) -> (),
 	SnapToTerrain: () -> (),
-	CarveFillTerrain: (allRoads: boolean) -> (),
+	CarveTerrain: (allRoads: boolean, opts: createRoadSession.CarveOptions?) -> (),
+	FillSupportTerrain: (allRoads: boolean, opts: createRoadSession.FillSupportOptions?) -> (),
 	BakeRoads: (allRoads: boolean) -> (),
 	AddSegment: (kind: RoadMath.SegmentKind) -> (),
 	AddIntersection: (throughRoad: boolean) -> (),
@@ -2895,6 +3152,7 @@ local function RoadHelperGui(props: {
 	local activeTab, setActiveTab = React.useState((if hasSelection then "Road" else "Build") :: MainTabId)
 	local roadSubTab, setRoadSubTab = React.useState("Shape")
 	local edgeSubTab, setEdgeSubTab = React.useState("Highway")
+	local toolsSubTab, setToolsSubTab = React.useState("Carve")
 	local lastEditTabRef = React.useRef("Road" :: MainTabId)
 	local prevHasSelRef = React.useRef(hasSelection)
 
@@ -3090,8 +3348,13 @@ local function RoadHelperGui(props: {
 	elseif effectiveTab == "Tools" then
 		tabBody.ToolsPanel = e(ToolsPanel, {
 			SelectionState = props.SelectionState,
+			ActiveSubTab = toolsSubTab,
+			SetSubTab = setToolsSubTab,
+			CurrentSettings = props.CurrentSettings,
+			UpdatedSettings = props.UpdatedSettings,
 			SnapToTerrain = props.SnapToTerrain,
-			CarveFillTerrain = props.CarveFillTerrain,
+			CarveTerrain = props.CarveTerrain,
+			FillSupportTerrain = props.FillSupportTerrain,
 			BakeRoads = props.BakeRoads,
 			LayoutOrder = nextOrder(),
 		})

@@ -168,9 +168,14 @@ return function(plugin: Plugin, panel: DockWidgetPluginGui, buttonClicked: Signa
 						session.SnapToTerrain()
 					end
 				end,
-				CarveFillTerrain = function(allRoads: boolean)
+				CarveTerrain = function(allRoads: boolean, opts: createRoadSession.CarveOptions?)
 					if session then
-						session.CarveFillTerrain(allRoads)
+						session.CarveTerrain(allRoads, opts)
+					end
+				end,
+				FillSupportTerrain = function(allRoads: boolean, opts: createRoadSession.FillSupportOptions?)
+					if session then
+						session.FillSupportTerrain(allRoads, opts)
 					end
 				end,
 				BakeRoads = function(allRoads: boolean)
